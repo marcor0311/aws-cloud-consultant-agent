@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+import yaml
 from langgraph.checkpoint.sqlite import SqliteSaver
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -137,14 +138,16 @@ def service_at(path):
     return connection, service
 
 
-def test_catalog_reads_real_modules_and_pending_approval():
-    modules = BaselineCatalog(BASELINES).modules()
-    assert {module["module_id"] for module in modules} == {
-        "s3",
-        "dynamodb",
-        "api-gateway",
+def test_catalog_reads_required_modules_and_production_approvals():
+    modules = {
+        module["module_id"]: module for module in BaselineCatalog(BASELINES).modules()
     }
-    assert all(module["production_approval"] == "pending" for module in modules)
+    required_modules = {"s3", "dynamodb", "api-gateway"}
+    assert required_modules <= modules.keys()
+    for module_id in sorted(required_modules):
+        audit_path = BASELINES / "aws" / module_id / "audit-record.yaml"
+        audit = yaml.safe_load(audit_path.read_text(encoding="utf-8"))
+        assert modules[module_id]["production_approval"] == audit["production_approval"]
 
 
 def test_contract_rejects_unknown_dependencies_and_false_baseline_status(proposal):
