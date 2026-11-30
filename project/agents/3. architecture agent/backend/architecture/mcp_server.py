@@ -63,6 +63,7 @@ def create_service(
         store,
         architect_id="codex-cloud-architect",
         github_required=True,
+        require_baseline_topology=True,
     )
     return service, resources
 
@@ -71,9 +72,11 @@ def create_server(service):
     server = MCPServer(
         "Cloud Architecture Agent",
         instructions=(
-            "Consulta primero consultar_catalogo_baselines. Construye la propuesta "
-            "solo con requisitos y evidencia disponibles; registra preguntas para "
-            "datos faltantes y nunca inventes aprobación, precios, commits o recursos. "
+            "Usa el contexto del catálogo que entregue el backend o, si no existe, "
+            "consulta primero consultar_catalogo_baselines. Construye la propuesta "
+            "solo con módulos y perfiles del catálogo que respalden cada recurso. "
+            "Respeta sus límites y registra los requisitos sin cobertura en open_questions. "
+            "Nunca inventes aprobación, precios, commits o recursos. "
             "No generes Terraform. Presenta la revisión al arquitecto y llama "
             "registrar_decision_arquitecto únicamente después de su decisión explícita."
         ),
@@ -87,7 +90,7 @@ def create_server(service):
 
     @server.tool()
     def consultar_catalogo_baselines() -> list[dict]:
-        """Lista módulos reales, perfiles, versiones y estado de aprobación."""
+        """Lista módulos reales, tipos de recursos, perfiles, límites y aprobación."""
         return call(service.catalog_modules)
 
     @server.tool()
@@ -154,7 +157,7 @@ def create_server(service):
     def iniciar_arquitectura(
         expediente_id: str, entrada_id: str, propuesta: dict[str, Any]
     ) -> dict:
-        """Valida y persiste una propuesta para revisión; no genera Terraform."""
+        """Valida que cada recurso tenga respaldo baseline y genera el PNG para revisión."""
         try:
             package = ArchitecturePackage.model_validate(propuesta)
         except ValueError as error:

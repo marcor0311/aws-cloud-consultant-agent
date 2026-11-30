@@ -4,7 +4,10 @@ from sqlalchemy import text
 
 from app.persistence.workflow import WorkflowStore
 
-SQL = Path(__file__).resolve().parents[1] / "app/persistence/migrations/003_architects.sql"
+SQL = (
+    Path(__file__).resolve().parents[1]
+    / "app/persistence/migrations/003_architects.sql"
+)
 
 
 def test_architects_come_from_the_database():

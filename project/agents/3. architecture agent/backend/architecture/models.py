@@ -8,6 +8,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.architecture.diagram_layout import clean_diagram_text
 from app.architecture.economics import EconomicContract
 from app.architecture.topology import ArchitectureTopology
 
@@ -292,10 +293,9 @@ class ArchitecturePackage(Contract):
             ]
         else:
             lines.append("- Ninguno seleccionado.")
-        lines += ["", "## Módulos faltantes en el catálogo", ""]
-        lines += [f"- {item}" for item in sorted(self.missing_baselines)] or [
-            "- Ninguno."
-        ]
+        if self.missing_baselines:
+            lines += ["", "## Módulos faltantes en el catálogo", ""]
+            lines += [f"- {item}" for item in sorted(self.missing_baselines)]
         lines += ["", "## Riesgos", ""] + [f"- {risk}" for risk in self.risks]
         lines += ["", "## Preguntas abiertas", ""]
         lines += [f"- {q}" for q in self.open_questions] or ["- Ninguna."]
@@ -383,7 +383,8 @@ class ArchitecturePackage(Contract):
             "plan.md": self._plan_markdown(),
             "cost-estimate.md": self._cost_estimate_markdown(),
             "architecture.md": resources + "\n",
-            "architecture.mmd": self.diagram_mermaid.rstrip() + "\n",
+            "architecture.mmd": clean_diagram_text(self.diagram_mermaid.rstrip())
+            + "\n",
             "adrs.md": adrs + "\n",
             "security.md": security + "\n",
             "architecture-package.json": json.dumps(
@@ -435,7 +436,11 @@ class ArchitecturePackage(Contract):
                             self.baselines, key=lambda item: item.module_id
                         )
                     ],
-                    "missing_modules": sorted(self.missing_baselines),
+                    **(
+                        {"missing_modules": sorted(self.missing_baselines)}
+                        if self.missing_baselines
+                        else {}
+                    ),
                 },
                 sort_keys=False,
                 allow_unicode=True,
@@ -493,11 +498,20 @@ ARCHITECT_DELIVERABLES = (
         "title": "Especificación de requisitos",
         "files": ["requirements.md"],
     },
-    {"id": "plan", "title": "Plan de arquitectura", "files": ["plan.md"]},
+    {
+        "id": "plan",
+        "title": "Plan de arquitectura",
+        "files": [
+            "plan.md",
+            "architecture.md",
+            "resources.yaml",
+            "architecture-package.json",
+        ],
+    },
     {
         "id": "diagram",
         "title": "Diagrama AWS como código",
-        "files": ["architecture.aws-dac.yaml", "architecture.png"],
+        "files": ["architecture.aws-dac.yaml", "architecture.mmd", "architecture.png"],
     },
     {
         "id": "adrs",
@@ -512,7 +526,7 @@ ARCHITECT_DELIVERABLES = (
     {
         "id": "cost",
         "title": "Estimación inicial de costos",
-        "files": ["cost-estimate.md"],
+        "files": ["cost-estimate.md", "pricing-inputs.json"],
     },
 )
 

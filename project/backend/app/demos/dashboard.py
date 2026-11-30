@@ -1,15 +1,19 @@
 """Serve the operations dashboard and the offline rehearsal on the same localhost origin."""
 
 import argparse
+import io
 import json
 import logging
 import os
 import time
+import zipfile
 from contextlib import ExitStack, contextmanager
+from datetime import date as date_type
 from pathlib import Path
 from queue import SimpleQueue
 from tempfile import mkdtemp
 from threading import Lock, Thread
+from urllib.parse import quote
 
 import httpx
 import uvicorn
@@ -194,6 +198,80 @@ def dashboard(flow):
 
     if isinstance(flow, LiveDashboardFlow):
 
+        def architecture_png(case_id, revision, files):
+            if "architecture.png" in files:
+                return files["architecture.png"]
+            if "architecture.aws-dac.yaml" not in files:
+                return None
+            return flow.architecture_diagram(case_id, revision)
+
+        @app.get("/rehearsal/architecture/{case_id}/revisions/{revision}/documents.zip")
+        def architecture_zip(case_id: str, revision: int):
+            with lock:
+                files = flow.architecture_documents(case_id, revision)
+            if not files:
+                raise HTTPException(404, "Entregables de arquitectura no disponibles.")
+            try:
+                png = architecture_png(case_id, revision, files)
+            except (RuntimeError, OSError):
+                logging.getLogger(__name__).exception("Architecture PNG unavailable")
+                png = None
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(
+                buffer, "w", compression=zipfile.ZIP_DEFLATED
+            ) as archive:
+                for name, contents in files.items():
+                    archive.writestr(name, contents)
+                if png is not None and "architecture.png" not in files:
+                    archive.writestr("architecture.png", png)
+            return Response(
+                buffer.getvalue(),
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="arquitectura-v{revision:03d}.zip"',
+                    "Cache-Control": "no-store",
+                },
+            )
+
+        @app.get(
+            "/rehearsal/architecture/{case_id}/revisions/{revision}/documents/{name:path}"
+        )
+        def architecture_document(
+            case_id: str, revision: int, name: str, download: bool = False
+        ):
+            with lock:
+                files = flow.architecture_documents(case_id, revision)
+            media_type = "text/plain"
+            contents = files.get(name)
+            if name == "architecture.png":
+                media_type = "image/png"
+                try:
+                    contents = architecture_png(case_id, revision, files)
+                except (RuntimeError, OSError) as error:
+                    logging.getLogger(__name__).exception(
+                        "Architecture PNG unavailable"
+                    )
+                    raise HTTPException(
+                        503, "No se pudo generar el diagrama AWS en PNG."
+                    ) from error
+            if contents is None:
+                raise HTTPException(404, "Entregable de arquitectura no disponible.")
+            disposition = "attachment" if download else "inline"
+            return Response(
+                contents,
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(Path(name).name)}",
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
+        @app.post("/rehearsal/architecture/{case_id}/retry")
+        def architecture_retry(case_id: str, request: Request):
+            check_origin(request)
+            return guarded(flow.retry_architecture, case_id)
+
         @app.post("/rehearsal/architecture/decision")
         def architecture_decision(message: Vote, request: Request, response: Response):
             response.headers["Cache-Control"] = "no-store"
@@ -204,11 +282,92 @@ def dashboard(flow):
                 except ValueError as error:
                     raise HTTPException(409, str(error)) from None
 
+        FINOPS_TYPES = {
+            ".json": "application/json",
+            ".csv": "text/csv",
+            ".pdf": "application/pdf",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ".tf": "text/plain",
+        }
+
+        def stage_routes(stage, label, documents):
+            @app.get(
+                f"/rehearsal/{stage}/{{case_id}}/revisions/{{revision}}/documents.zip"
+            )
+            def stage_zip(case_id: str, revision: int):
+                with lock:
+                    files = documents(case_id, revision)
+                if not files:
+                    raise HTTPException(404, f"Entregables de {label} no disponibles.")
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(
+                    buffer, "w", compression=zipfile.ZIP_DEFLATED
+                ) as archive:
+                    for name, contents in files.items():
+                        archive.writestr(name, contents)
+                return Response(
+                    buffer.getvalue(),
+                    media_type="application/zip",
+                    headers={
+                        "Content-Disposition": f'attachment; filename="{stage}-v{revision:03d}.zip"',
+                        "Cache-Control": "no-store",
+                    },
+                )
+
+            @app.get(
+                f"/rehearsal/{stage}/{{case_id}}/revisions/{{revision}}/documents/{{name:path}}"
+            )
+            def stage_document(
+                case_id: str, revision: int, name: str, download: bool = False
+            ):
+                with lock:
+                    contents = documents(case_id, revision).get(name)
+                if contents is None:
+                    raise HTTPException(404, f"Entregable de {label} no disponible.")
+                disposition = "attachment" if download else "inline"
+                return Response(
+                    contents,
+                    media_type=FINOPS_TYPES.get(Path(name).suffix, "text/plain"),
+                    headers={
+                        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(Path(name).name)}",
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+
+            def decide(message: Vote, request: Request, response: Response):
+                response.headers["Cache-Control"] = "no-store"
+                check_origin(request)
+                with lock:
+                    try:
+                        return getattr(flow, f"{stage}_decision")(message.approve)
+                    except ValueError as error:
+                        raise HTTPException(409, str(error)) from None
+
+            def retry(case_id: str, request: Request):
+                check_origin(request)
+                return guarded(getattr(flow, f"retry_{stage}"), case_id)
+
+            app.post(f"/rehearsal/{stage}/decision")(decide)
+            app.post(f"/rehearsal/{stage}/{{case_id}}/retry")(retry)
+
+        stage_routes("finops", "FinOps", flow.finops_documents)
+        stage_routes("engineering", "ingeniería", flow.engineering_documents)
+        stage_routes("report", "informe", flow.report_documents)
+
+        class PresentationForm(BaseModel):
+            date: date_type
+            audience: str = Field(min_length=1, max_length=160)
+
+        @app.post("/rehearsal/report/presentation")
+        def report_presentation(message: PresentationForm, request: Request):
+            check_origin(request)
+            return guarded(
+                flow.report_presentation, message.date, message.audience.strip()
+            )
+
         @app.get("/rehearsal/documents.zip")
         def documents_zip():
-            import io
-            import zipfile
-
             with lock:
                 files = flow.documents()
             if not files:
@@ -261,6 +420,13 @@ def dashboard(flow):
                 content_disposition_type="attachment" if download else "inline",
                 headers={"Cache-Control": "no-store"},
             )
+
+    @app.middleware("http")
+    async def revalidate_static(request, call_next):
+        # The demo page is edited live: always revalidate JS, CSS and HTML.
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     app.mount("/", StaticFiles(directory=PROJECT_DIR / "frontend", html=True))
     return app

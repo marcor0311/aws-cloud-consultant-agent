@@ -1,4 +1,4 @@
-"""Typed human decision recorded by Codex for an exact architecture revision."""
+"""Typed human decision, recorded from Codex or the dashboard, for an exact architecture revision."""
 
 from typing import Literal
 
@@ -16,7 +16,7 @@ class ArchitectureReviewDecision(BaseModel):
     feedback: str = Field(default="", max_length=12000)
     architect: str = Field(min_length=1, max_length=200)
     decided_at: AwareDatetime
-    confirmation_source: Literal["codex_conversation"]
+    confirmation_source: Literal["codex_conversation", "dashboard"]
     confirmation_reference: str = Field(min_length=1, max_length=1000)
 
     @model_validator(mode="after")

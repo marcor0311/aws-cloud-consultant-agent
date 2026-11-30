@@ -28,6 +28,14 @@ the asset declared in `dependencies.json`, verifies SHA-256 before extraction,
 and checks `awsdac --version`. Re-running it is idempotent. Use `-Force` to
 download and verify the archive again.
 
-The application also accepts an explicit verified binary through
-`AWSDAC_EXECUTABLE`.
+The application finds the installed binary for the local platform and also
+accepts an explicit verified binary through `AWSDAC_EXECUTABLE`. The Architecture
+Agent uses it when creating each revision with AWS topology so that the PNG is
+available in the document viewer before approval.
+
+The agent uses the AWS renderer for icons and group placement. It measures the
+resulting resource and title bounds, routes connections on a 16-pixel grid, and
+validates the routes before saving a PNG. Perpendicular crossings show a gap on
+one line so they cannot be mistaken for junctions. The routing runs locally and
+can expand crowded rows without invoking the model.
 

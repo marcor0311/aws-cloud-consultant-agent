@@ -14,6 +14,7 @@ from app.demos.workflow import (
     finish_meeting,
     register_demo_booking,
 )
+from app.integrations.board_documents import DASHBOARD_BOARD_MEMBERS as BOARD_MEMBERS
 from app.integrations.langgraph import LangGraphExecution
 from app.integrations.opening_documents import OpeningDocuments
 from app.integrations.opening_preview import PreviewGitHub
@@ -64,12 +65,6 @@ TEMPLATE = PROJECT_DIR / "agents/2. meeting assistant/templates/architecture.md"
 ARCHITECTS = {
     "arquitecto-demo": "Alex Rivera",
     "arquitecta-demo": "Daniela Mora",
-}
-BOARD_MEMBERS = {
-    "chair": "Presidencia",
-    "finance": "Finanzas",
-    "operations": "Operaciones",
-    "technology": "Tecnología",
 }
 
 

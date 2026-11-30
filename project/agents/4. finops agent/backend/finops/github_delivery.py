@@ -109,7 +109,7 @@ class FinOpsGitHubPublicationPlan(FinOpsModel):
     commit_message: str = Field(min_length=1, max_length=200)
     pull_request_title: str = Field(min_length=1, max_length=300)
     pull_request_body: str = Field(min_length=1, max_length=20000)
-    files: list[FinOpsGitHubFile] = Field(min_length=1, max_length=200)
+    files: list[FinOpsGitHubFile] = Field(min_length=1, max_length=204)
     requires_architect_review: Literal[False] = False
     merge_requires_successful_checks: Literal[True] = True
 
@@ -122,7 +122,7 @@ class FinOpsGitHubPullRequestReceipt(FinOpsModel):
     base_branch: Literal["main"]
     base_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     commit_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
-    files: list[dict[str, str]] = Field(min_length=1, max_length=200)
+    files: list[dict[str, str]] = Field(min_length=1, max_length=204)
     pull_request_number: int = Field(ge=1)
     pull_request_url: str = Field(
         pattern=r"^https://github\.com/[^/]+/[^/]+/pull/[0-9]+$"

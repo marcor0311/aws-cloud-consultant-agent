@@ -17,7 +17,7 @@
       </button>
       <div id="chatgpt-connected" class="chatgpt-connected" hidden>
         <span class="chatgpt-dot" aria-hidden="true"></span>
-        <span>ChatGPT · <strong id="chatgpt-email"></strong></span>
+        <span>ChatGPT: <strong id="chatgpt-email"></strong></span>
         <button type="button" id="chatgpt-logout" class="link-button">Cerrar sesión</button>
       </div>
     </div>
@@ -61,6 +61,20 @@
     </section>
 
     <p class="surface offline" id="offline">Para iniciar un expediente de prueba, ejecuta <code>make dashboard-e2e</code> y abre esta vista en ese servidor.</p>
+
+    <section id="history-view" class="surface chat-panel history-view" aria-labelledby="history-title" hidden>
+      <div class="section-heading">
+        <div class="contact">
+          <span class="avatar" id="history-avatar" aria-hidden="true">A1</span>
+          <div>
+            <h2 id="history-title">Agente 1</h2>
+            <small class="muted">Histórico de la etapa (solo lectura)</small>
+          </div>
+        </div>
+        <button type="button" id="history-close" class="ghost-button">Volver a la vista actual</button>
+      </div>
+      <div id="history-chat" role="log" aria-label="Conversación histórica"></div>
+    </section>
 
     <section id="rehearsal" class="workspace" aria-label="Ensayo de consultoría" hidden>
       <section class="surface chat-panel" aria-labelledby="rehearsal-title">
@@ -106,13 +120,46 @@
           </div>
         </form>
         <section id="rehearsal-working" class="working" role="status" hidden>
-          <span class="working-spinner" aria-hidden="true"></span>
+          <span id="rehearsal-working-spinner" class="working-spinner" aria-hidden="true"></span>
           <strong id="rehearsal-working-title"></strong>
           <p id="rehearsal-working-detail"></p>
+          <p id="rehearsal-working-timer" class="working-timer" hidden></p>
+          <button id="rehearsal-finops-retry" type="button" hidden>Reintentar estimación</button>
+          <button id="rehearsal-engineering-retry" type="button" hidden>Reintentar implementación</button>
+          <button id="rehearsal-report-retry" type="button" hidden>Reintentar informe</button>
         </section>
         <section id="rehearsal-arch-decision" class="confirmation" aria-labelledby="arch-decision-title" hidden>
           <h3 id="arch-decision-title">¿Apruebas el diseño de arquitectura?</h3>
           <ul id="rehearsal-arch-vote" class="board-members"></ul>
+        </section>
+        <section id="rehearsal-finops-decision" class="confirmation" aria-labelledby="finops-decision-title" hidden>
+          <h3 id="finops-decision-title">¿Apruebas la estimación de costos?</h3>
+          <p id="rehearsal-finops-note" class="muted" hidden></p>
+          <ul id="rehearsal-finops-vote" class="board-members"></ul>
+        </section>
+        <section id="rehearsal-engineering-decision" class="confirmation" aria-labelledby="engineering-decision-title" hidden>
+          <h3 id="engineering-decision-title">¿Apruebas la entrega técnica?</h3>
+          <p id="rehearsal-engineering-note" class="muted" hidden></p>
+          <ul id="rehearsal-engineering-vote" class="board-members"></ul>
+        </section>
+        <section id="rehearsal-report-decision" class="confirmation" aria-labelledby="report-decision-title" hidden>
+          <h3 id="report-decision-title">¿Apruebas el informe ejecutivo?</h3>
+          <p id="rehearsal-report-note" class="muted" hidden></p>
+          <ul id="rehearsal-report-vote" class="board-members"></ul>
+        </section>
+        <form id="rehearsal-presentation" class="opening-step" hidden>
+          <h3>Presentación a dirección</h3>
+          <p class="muted">Registra cuándo y a quién se presentó el informe aprobado para cerrar el proyecto.</p>
+          <p id="rehearsal-presentation-error" class="opening-error" role="alert" hidden></p>
+          <div class="budget-row">
+            <label>Fecha <input id="rehearsal-presentation-date" type="date" required></label>
+            <label>Audiencia <input id="rehearsal-presentation-audience" maxlength="160" placeholder="Junta directiva" required></label>
+            <button type="submit">Cerrar proyecto</button>
+          </div>
+        </form>
+        <section id="rehearsal-closed" class="opening-result" data-result="done" role="status" hidden>
+          <strong>Proyecto cerrado</strong>
+          <p id="rehearsal-closed-detail"></p>
         </section>
         <form id="rehearsal-assignment" class="confirmation" hidden>
           <label for="rehearsal-architect">Arquitecto disponible</label>
@@ -156,8 +203,47 @@
             <ul id="rehearsal-insumos-list" class="insumos-list"></ul>
           </div>
           <div id="rehearsal-arch-files" class="insumos" hidden>
-            <div class="insumos-head"><h3>Entregables de arquitectura</h3></div>
+            <div class="insumos-head">
+              <h3>Entregables de arquitectura</h3>
+              <a id="rehearsal-arch-zip" class="insumos-zip" download hidden title="Descargar todos (.zip)" aria-label="Descargar todos los entregables (.zip)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+                Descargar
+              </a>
+            </div>
             <ul id="rehearsal-arch-list" class="insumos-list"></ul>
+          </div>
+          <div id="rehearsal-finops-files" class="insumos" hidden>
+            <div class="insumos-head">
+              <h3>Entregables FinOps</h3>
+              <a id="rehearsal-finops-zip" class="insumos-zip" download hidden title="Descargar todos (.zip)" aria-label="Descargar todos los entregables FinOps (.zip)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+                Descargar
+              </a>
+            </div>
+            <dl id="rehearsal-finops-budget" class="finops-budget" hidden></dl>
+            <ul id="rehearsal-finops-list" class="insumos-list"></ul>
+          </div>
+          <div id="rehearsal-engineering-files" class="insumos" hidden>
+            <div class="insumos-head">
+              <h3>Entregables de ingeniería</h3>
+              <a id="rehearsal-engineering-zip" class="insumos-zip" download hidden title="Descargar todos (.zip)" aria-label="Descargar todos los entregables de ingeniería (.zip)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+                Descargar
+              </a>
+            </div>
+            <ul id="rehearsal-engineering-checks" class="engineering-checks" aria-label="Estado de validaciones" hidden></ul>
+            <ul id="rehearsal-engineering-list" class="insumos-list"></ul>
+          </div>
+          <div id="rehearsal-report-files" class="insumos" hidden>
+            <div class="insumos-head">
+              <h3>Informe ejecutivo</h3>
+              <a id="rehearsal-report-zip" class="insumos-zip" download hidden title="Descargar todos (.zip)" aria-label="Descargar el informe y sus respaldos (.zip)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+                Descargar
+              </a>
+            </div>
+            <dl id="rehearsal-report-metrics" class="finops-budget" hidden></dl>
+            <ul id="rehearsal-report-list" class="insumos-list"></ul>
           </div>
           <p id="rehearsal-live-status" role="status"></p>
           <div id="rehearsal-meeting-actions" class="meeting-actions" hidden>
@@ -217,10 +303,16 @@
   <dialog id="preview" class="preview" aria-labelledby="preview-title">
     <header>
       <strong id="preview-title"></strong>
+      <button type="button" id="preview-zoom" class="ghost-button" aria-pressed="false" hidden>Tamaño real</button>
       <a id="preview-download" class="link-button" download>Descargar</a>
       <button type="button" id="preview-close" class="preview-close" aria-label="Cerrar vista previa">✕</button>
     </header>
-    <iframe id="preview-frame" title="Vista previa del documento"></iframe>
+    <div class="preview-content">
+      <iframe id="preview-frame" title="Vista previa del documento"></iframe>
+      <pre id="preview-code" class="preview-code" tabindex="0" hidden><code></code></pre>
+      <img id="preview-image" class="preview-image" alt="Diagrama de arquitectura AWS" hidden>
+      <p id="preview-status" class="preview-status" role="status" hidden></p>
+    </div>
     <nav class="preview-navigation" aria-label="Navegación entre documentos">
       <button type="button" id="preview-previous" class="ghost-button">Anterior</button>
       <span id="preview-position" aria-live="polite" aria-atomic="true"></span>

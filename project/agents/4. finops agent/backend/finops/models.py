@@ -184,3 +184,28 @@ class FinOpsIssueSnapshot(FinOpsModel):
         if len(self.assignees) != len(set(self.assignees)):
             raise ValueError("Los responsables del issue no pueden repetirse.")
         return self
+
+
+# What the FinOps Analyst reviews, grouped like the architecture deliverables.
+FINOPS_DELIVERABLES = (
+    {
+        "id": "plan",
+        "title": "Plan de AWS Pricing Calculator",
+        "files": ["calculator-plan.json"],
+    },
+    {
+        "id": "evidence",
+        "title": "Evidencia de AWS Pricing Calculator",
+        "files": ["evidence/*"],
+    },
+    {
+        "id": "analysis",
+        "title": "Análisis frente al presupuesto",
+        "files": ["analysis.json"],
+    },
+    {
+        "id": "forecast",
+        "title": "Excel de costos",
+        "files": ["forecast.xlsx"],
+    },
+)

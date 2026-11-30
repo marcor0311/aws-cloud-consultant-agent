@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from app.architecture.corrections import FinOpsCorrectionRequest
@@ -12,14 +13,14 @@ from app.architecture.models import ArchitectureFinOpsHandoff
 from app.architecture.service import ArchitectureService
 from app.core.config import BACKEND_DIR
 from app.finops.analysis import FinOpsEconomicAnalyzer
-from app.finops.calculator import PricingCalculatorPreparer
+from app.finops.calculator import CalculatorPreparation, PricingCalculatorPreparer
 from app.finops.engineering_delivery import (
     EngineeringHandoffAcceptance,
     EngineeringIssuePlan,
     EngineeringIssueReceipt,
     FinOpsEngineeringHandoff,
 )
-from app.finops.evidence import PricingCalculatorEvidence
+from app.finops.evidence import CalculatorExport, PricingCalculatorEvidence
 from app.finops.github_delivery import (
     FinOpsCorrectionGitHubPlan,
     FinOpsCorrectionGitHubReceipt,
@@ -196,17 +197,42 @@ class FinOpsService:
             )
         return {"duplicate": bool(previous), "issue": payload}
 
-    def generate_aws_estimate(self, case_id, revision, evidence_payload=None):
+    def generate_aws_estimate(
+        self, case_id, revision, evidence_payload=None, aws_export=None
+    ):
         issue = self.store.get(f"finops-issue:{case_id}:{revision}")
         if not issue:
             raise ValueError("Primero se debe validar el issue asignado a FinOps.")
         preparation = self.prepare_calculator(case_id, revision)
+        if aws_export is not None:
+            if evidence_payload is not None:
+                raise ValueError(
+                    "Enviar exportación AWS o evidencia histórica, no ambas."
+                )
+            evidence, files = CalculatorExport.model_validate(
+                aws_export
+            ).build_evidence(CalculatorPreparation.model_validate(preparation["plan"]))
+            registered = self.register_evidence(
+                case_id, revision, evidence, files=files
+            )
+            return {
+                "status": registered["evidence"]["status"],
+                "operator": "codex-browser",
+                **registered,
+            }
         if evidence_payload is None:
             return {
                 "status": "awaiting_codex_execution",
                 "operator": "codex-browser",
                 "calculator_url": "https://calculator.aws/",
                 "plan": preparation["plan"],
+                "import_argument": "exportacion_aws",
+                "instructions": (
+                    "Crear una estimación por recurso facturable. Usar la región, "
+                    "configuración, cantidades y unidades del plan. Guardar su URL "
+                    "y exportar JSON y CSV o PDF. Enviar los archivos con los campos "
+                    "exactos observados por dimensión."
+                ),
                 "required_evidence": [
                     "estimate_url",
                     "monthly_cost_and_currency",
@@ -239,7 +265,7 @@ class FinOpsService:
     def prepare_calculator(self, case_id, revision):
         intake = self.intakes.get(case_id, revision)
         preparation = self.preparer.prepare(intake).model_dump(mode="json")
-        key = f"finops-calculator-plan:{case_id}:{revision}"
+        key = f"finops-calculator-plan-v2:{case_id}:{revision}"
         previous = self.store.get(key)
         if previous and previous != preparation:
             raise ValueError("La revisión ya tiene otro plan de calculadora.")
@@ -253,7 +279,7 @@ class FinOpsService:
             )
         return {"duplicate": bool(previous), "plan": preparation}
 
-    def register_evidence(self, case_id, revision, evidence_payload):
+    def register_evidence(self, case_id, revision, evidence_payload, *, files=None):
         intake = FinOpsIntake.model_validate(self.intakes.get(case_id, revision))
         evidence = PricingCalculatorEvidence.model_validate(evidence_payload)
         self._validate_identity(intake, evidence)
@@ -268,6 +294,18 @@ class FinOpsService:
         )
         if not resource or resource["status"] != "ready":
             raise ValueError("La evidencia corresponde a un recurso no preparado.")
+        if (evidence.service_type, evidence.aws_service, evidence.region) != (
+            resource["service_type"],
+            resource["aws_service"],
+            resource["region"],
+        ):
+            raise ValueError(
+                "El servicio o la región de la evidencia difieren del plan."
+            )
+        if files is None and evidence.service_type != "s3":
+            raise ValueError(
+                "Importar la exportación original y su respaldo CSV o PDF."
+            )
         expected = {item["dimension_id"]: item for item in resource["dimensions"]}
         received = {item.dimension_id: item for item in evidence.parameters}
         if set(expected) != set(received):
@@ -276,8 +314,7 @@ class FinOpsService:
             planned = expected[dimension_id]
             if (
                 parameter.calculator_parameter != planned["calculator_parameter"]
-                or parameter.model_dump(mode="json")["planned_quantity"]
-                != planned["quantity"]
+                or parameter.planned_quantity != Decimal(planned["quantity"])
                 or parameter.unit != planned["unit"]
                 or parameter.attributes != planned["attributes"]
             ):
@@ -287,6 +324,22 @@ class FinOpsService:
         previous = self.store.get(key)
         if previous and previous != payload:
             raise ValueError("El recurso ya tiene otra evidencia para esta revisión.")
+        if any(
+            item["resource_id"] != evidence.resource_id
+            and item["estimate_url"]
+            and item["estimate_url"] == evidence.estimate_url
+            for item in self._evidences(case_id, revision)
+        ):
+            raise ValueError("Cada recurso cotizado requiere su propia estimación AWS.")
+        if files is not None:
+            self.store.put(
+                f"{key}:files",
+                "finops_pricing_exports",
+                {
+                    path: base64.b64encode(raw).decode("ascii")
+                    for path, raw in files.items()
+                },
+            )
         if not previous:
             self.store.put(key, "finops_pricing_evidence", payload)
             self.store.event(
@@ -435,10 +488,15 @@ class FinOpsService:
             raise ValueError("La decisión no corresponde al análisis vigente.")
         if decision.budget_result != analysis["budget_result"]:
             raise ValueError("La decisión altera el resultado presupuestario.")
+        if (
+            decision.decision == "approved"
+            and analysis["budget_result"] == "over_budget"
+        ):
+            raise ValueError("La estimación excede el presupuesto y requiere ajustes.")
         if decision.decision == "approved" and (
             analysis["operational_status"] != "ready_for_decision"
             or not analysis["coverage"]["complete"]
-            or analysis["budget_result"] == "not_evaluable"
+            or analysis["budget_result"] not in ("within_budget", "near_limit")
         ):
             raise ValueError("No se puede aprobar una evaluación económica incompleta.")
         payload = decision.model_dump(mode="json")
@@ -455,6 +513,99 @@ class FinOpsService:
                 payload,
             )
         return {"duplicate": bool(previous), "decision": payload}
+
+    def analyst_decision(self, case_id, revision, approve, analyst, rationale=""):
+        """Record the FinOps Analyst's own yes/no on the current analysis."""
+        record = self.result(case_id, revision)
+        analysis = record["analysis"]
+        now = datetime.fromtimestamp(self.store.clock(), timezone.utc)
+        stamp = int(now.timestamp())
+        identity = {
+            "case_id": case_id,
+            "project_id": analysis["project_id"],
+            "architecture_revision": revision,
+            "architecture_sha256": analysis["architecture_sha256"],
+            "evaluation_reference": record["reference"],
+        }
+        decision = {
+            "contract_version": "1.1",
+            "decision_id": f"analyst-{revision}-{stamp}",
+            **identity,
+            "budget_result": analysis["budget_result"],
+            "decision": "approved" if approve else "architecture_correction_required",
+            "rationale": rationale.strip()
+            or (
+                "El FinOps Analyst aprobó la estimación."
+                if approve
+                else "El FinOps Analyst solicitó ajustes a la arquitectura."
+            ),
+            "decided_by": analyst,
+            "decided_at": now.isoformat(),
+        }
+        if approve:
+            decision["authorization"] = {
+                "authorization_id": f"dashboard-{revision}-{stamp}",
+                **identity,
+                "authorized_by": analyst,
+                "authorized_at": now.isoformat(),
+                "conversation_reference": f"chat://dashboard/{case_id}",
+                "statement_sha256": hashlib.sha256(
+                    decision["rationale"].encode()
+                ).hexdigest(),
+            }
+        return self.decide(case_id, revision, decision)
+
+    def current_decision(self, case_id, revision):
+        reference = (
+            self.store.get(self._analysis_pointer(case_id, revision)) or {}
+        ).get("reference")
+        decisions = [
+            item
+            for item in self.store.list("finops_evaluation_decision")
+            if item["case_id"] == case_id
+            and item["architecture_revision"] == revision
+            and item["evaluation_reference"] == reference
+        ]
+        return max(decisions, key=lambda item: item["decided_at"], default=None)
+
+    def documents(self, case_id, revision):
+        """Every deliverable of a revision as {published name: bytes}."""
+        files = {}
+        plan = self.store.get(f"finops-calculator-plan-v2:{case_id}:{revision}")
+        if plan:
+            files["calculator-plan.json"] = json.dumps(
+                plan, ensure_ascii=False, indent=2
+            ).encode()
+        try:
+            evidences = self._evidences(case_id, revision)
+        except ValueError:
+            evidences = []
+        for evidence in evidences:
+            resource = evidence["resource_id"]
+            files[f"evidence/{resource}.json"] = json.dumps(
+                evidence, ensure_ascii=False, indent=2
+            ).encode()
+            exports = (
+                self.store.get(
+                    f"{self._evidence_key(case_id, revision, resource)}:files"
+                )
+                or {}
+            )
+            for path, encoded in exports.items():
+                files[f"evidence/{resource}-{Path(path).name}"] = base64.b64decode(
+                    encoded
+                )
+        analysis = self.store.get(self._analysis_pointer(case_id, revision))
+        if analysis:
+            files["analysis.json"] = json.dumps(
+                analysis, ensure_ascii=False, indent=2
+            ).encode()
+        workbook = self.store.get(f"finops-workbook-current:{case_id}:{revision}")
+        if workbook:
+            target = self.output_dir / workbook["relative_path"]
+            if target.exists():
+                files["forecast.xlsx"] = target.read_bytes()
+        return files
 
     def correction_request(self, case_id, revision, request_payload):
         request = FinOpsCorrectionRequest.model_validate(request_payload)
@@ -628,9 +779,10 @@ class FinOpsService:
             decision["contract_version"] != "1.1"
             or decision["decision"] != "approved"
             or not decision.get("authorization")
+            or decision["evaluation_reference"] != analysis_record["reference"]
             or analysis["operational_status"] != "ready_for_decision"
             or not analysis["coverage"]["complete"]
-            or analysis["budget_result"] == "not_evaluable"
+            or analysis["budget_result"] not in ("within_budget", "near_limit")
             or workbook["status"] != "generated"
         ):
             raise ValueError("La publicación exige evaluación completa y autorizada.")
@@ -644,15 +796,28 @@ class FinOpsService:
         analysis_raw = (
             json.dumps(analysis_record, ensure_ascii=False, indent=2) + "\n"
         ).encode()
+        evidences = self._evidences(case_id, revision)
         evidence_raw = (
-            json.dumps(self._evidences(case_id, revision), ensure_ascii=False, indent=2)
-            + "\n"
+            json.dumps(evidences, ensure_ascii=False, indent=2) + "\n"
         ).encode()
         raw_files = {
             "forecast.xlsx": workbook_raw,
             "analysis.json": analysis_raw,
             "pricing-evidence.json": evidence_raw,
         }
+        for evidence in evidences:
+            key = self._evidence_key(case_id, revision, evidence["resource_id"])
+            exports = self.store.get(f"{key}:files") or {}
+            for path, encoded in exports.items():
+                raw_files[path] = base64.b64decode(encoded, validate=True)
+        estimate_urls = sorted(
+            {
+                item["estimate_url"]
+                for item in evidences
+                if item["status"] == "verified" and item["estimate_url"]
+            }
+        )
+        estimate_links = "".join(f"- {url}\n" for url in estimate_urls)
         manifest = {
             "contract_version": "1.0",
             "project_id": analysis["project_id"],
@@ -671,10 +836,12 @@ class FinOpsService:
         files = [
             FinOpsGitHubFile(
                 path=f"{prefix}/{name}",
-                encoding="base64" if name.endswith(".xlsx") else "utf-8",
+                encoding="base64"
+                if name.endswith((".xlsx", ".pdf", ".csv"))
+                else "utf-8",
                 content=(
                     base64.b64encode(raw).decode()
-                    if name.endswith(".xlsx")
+                    if name.endswith((".xlsx", ".pdf", ".csv"))
                     else raw.decode()
                 ),
                 sha256=hashlib.sha256(raw).hexdigest(),
@@ -697,6 +864,8 @@ class FinOpsService:
             pull_request_body=(
                 f"Publica costos FinOps autorizados para la revisión {revision}.\n\n"
                 f"Issue: {issue['issue_url']}\n\n"
+                f"Excel: `{workbook['relative_path']}`\n\n"
+                f"Estimaciones AWS:\n{estimate_links}\n"
                 f"Arquitectura: `{analysis['architecture_sha256']}`\n\n"
                 f"Autorización FinOps: `{decision['authorization']['authorization_id']}`\n\n"
                 "No requiere revisión del arquitecto. El merge exige checks exitosos."
@@ -762,15 +931,17 @@ class FinOpsService:
         decision = self.store.get(
             f"finops-decision:{case_id}:{revision}:{publication['decision_id']}"
         )
-        analysis = self.result(case_id, revision)["analysis"]
+        analysis_record = self.result(case_id, revision)
+        analysis = analysis_record["analysis"]
         if (
             not decision
             or decision["contract_version"] != "1.1"
             or decision["decision"] != "approved"
             or not decision.get("authorization")
+            or decision["evaluation_reference"] != analysis_record["reference"]
             or analysis["operational_status"] != "ready_for_decision"
             or not analysis["coverage"]["complete"]
-            or analysis["budget_result"] == "not_evaluable"
+            or analysis["budget_result"] not in ("within_budget", "near_limit")
             or workbook["status"] != "generated"
         ):
             raise ValueError(
@@ -1060,7 +1231,8 @@ class FinOpsService:
             "revision": revision,
             "intake": self.intakes.get(case_id, revision),
             "issue": self.store.get(f"finops-issue:{case_id}:{revision}"),
-            "plan": self.store.get(f"finops-calculator-plan:{case_id}:{revision}"),
+            "plan": self.store.get(f"finops-calculator-plan-v2:{case_id}:{revision}")
+            or self.store.get(f"finops-calculator-plan:{case_id}:{revision}"),
             "evidences": self._evidences(case_id, revision),
             "current_analysis": self.store.get(
                 self._analysis_pointer(case_id, revision)

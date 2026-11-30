@@ -158,7 +158,7 @@ def handoff_v13(root, commit, discovery_count=3):
         "Arquitectura y ADR.\n\n"
         "Revisión explícita del arquitecto.\n\n"
         f"[{document_path}]({repository_url}/blob/{commit}/{document_path})\n\n"
-        f"<!-- meeting-assistant:project-case:{request_sha256} -->"
+        f"<!-- meeting-assistant:project-case:{request_sha256} -->\n"
     )
     delivery = {
         "contract_version": "1.3",
@@ -409,7 +409,9 @@ def test_service_persists_repository_and_issue_validation_steps(tmp_path):
         )
         validated = service.validate_architecture_issue("project-case", snapshot)
         assert validated["input_status"] == "ready_for_evidence_validation"
+        assert validated["issue_snapshot"]["body"] == snapshot["body"]
         assert store.get("architecture-project-context:project-case") == validated
+        assert service.read_project_handoff(delivery) == validated
     finally:
         store.engine.dispose()
         connection.close()
@@ -857,6 +859,21 @@ def test_service_renders_and_publishes_architecture_1_2(tmp_path):
             return b"\x89PNG\r\n\x1a\nblock-d-service"
 
     service.diagram_renderer = Renderer()
+    package["missing_baselines"] = ["api-gateway-rest"]
+    with pytest.raises(ValueError, match="Módulos faltantes declarados"):
+        service.start("project-case", commit, package)
+    package["missing_baselines"] = []
+    with pytest.raises(ValueError, match=r"documents-key \(AWS::KMS\)"):
+        service.start("project-case", commit, package)
+    package["baselines"].append(
+        {
+            **package["baselines"][0],
+            "module_id": "kms",
+            "commit": "2724f95c79d1d4a24073112ea053891626647318",
+            "profile": "iam-delegated",
+            "configuration": {"alias_name": "alias/documents-demo"},
+        }
+    )
     started = service.start("project-case", commit, package)["state"]
     service.review("project-case", 1, started["artifact_sha256"], "approve")
     publication = service.publish_to_project("project-case")

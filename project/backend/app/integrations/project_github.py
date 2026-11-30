@@ -269,6 +269,14 @@ class ProjectGitHub:
                     raise
             # A lost merge response is reconciled by reading the PR on retry.
             pull = self.request("GET", path + f"/pulls/{pull['number']}")
+        # GitHub sets merge_commit_sha a moment after it reports the merge.
+        for _ in range(10):
+            if not pull.get("merged") or pull.get("merge_commit_sha"):
+                break
+            time.sleep(1)
+            pull = self.request("GET", path + f"/pulls/{pull['number']}")
+        if pull.get("merged") and not pull.get("merge_commit_sha"):
+            raise ValueError("initial_structure_merge_sha_pending")
         return {
             "number": pull["number"],
             "url": pull["html_url"],
