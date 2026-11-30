@@ -22,7 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.bootstrap import create_runtime
 from app.clients.repository import ClientRepository
-from app.core.config import PROJECT_DIR, load_environment
+from app.core.config import PROJECT_DIR, load_environment, project_path
 from app.demos.dashboard_flow import DashboardFlow, draft_rehearsal
 from app.demos.dashboard_live import LiveDashboardFlow
 from app.demos.workflow import calendar_environment, local_server, mock_backend
@@ -216,11 +216,25 @@ def live_dashboard(case_id):
             client, os.getenv("DASHBOARD_OLLAMA_MODEL", "qwen3:1.7b-q4_K_M")
         )
         interpreter.warm_up()
-        yield dashboard(
-            LiveDashboardFlow(
-                runtime, saver, portal, resources, env, interpreter, case_id
-            )
+        flow = LiveDashboardFlow(
+            runtime, saver, portal, resources, env, interpreter, case_id
         )
+        flow.demo_client = demo_client()
+        yield dashboard(flow)
+
+
+def demo_client():
+    """Registered client the presenter types during the live demo, if configured."""
+    code = os.getenv("DASHBOARD_DEMO_CLIENT_CODE", "").strip()
+    if not code:
+        return None
+    registry = ClientRepository(
+        project_path(os.getenv("CALENDAR_ACCESS_DB", "data/calendar-access.sqlite3"))
+    )
+    client = registry.lookup_code(code)
+    if client is None or not client.enabled:
+        raise ValueError(f"El cliente de demostración {code} no está registrado.")
+    return {"code": client.client_code, "email": client.company_email}
 
 
 def main():

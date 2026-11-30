@@ -242,7 +242,10 @@ export function renderMap(state, {animate = false, busy = false} = {}) {
   const stopped = state.outcome === "rejected" || state.outcome === "cancelled";
   let question = stopped || busy ? null : QUESTIONS[state.stage];
   if (state.mode === "live" && !busy) {
-    if (state.stage === "verify") question = ["Cliente", "Ingresa el código recibido por Gmail."];
+    const demo = state.demo_client;
+    if (state.stage === "identify" && demo) question = ["Cliente", `Escribe el código ${demo.code} · el código de verificación llegará a ${demo.email}`];
+    if (state.stage === "confirm_client" && demo) question = ["Cliente", `Confirma el código · se enviará la verificación a ${demo.email}`];
+    if (state.stage === "verify") question = ["Cliente", demo ? `Ingresa el código de 6 dígitos que llegó a ${demo.email}` : "Ingresa el código recibido por Gmail."];
     if (state.stage === "meeting") question = null;
   }
   const handoffs = new Set(state.handoffs.map((handoff) => `${handoff.from_phase}:${handoff.to_phase}`));

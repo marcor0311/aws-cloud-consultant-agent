@@ -18,6 +18,7 @@ class LiveDashboardFlow(DashboardFlow):
     ):
         self.runtime, self.store, self.portal = runtime, runtime.store, portal
         self.interpret_schedule = interpret_schedule
+        self.demo_client = None
         self.activity = None
         self.calendar = connect_calendar(portal, sessions, calendar_env)
         self.config = {"configurable": {"thread_id": f"dashboard-live:{uuid4().hex}"}}
@@ -73,6 +74,7 @@ class LiveDashboardFlow(DashboardFlow):
         return {
             "mode": "live",
             "schedule_model": self.interpret_schedule.model,
+            "demo_client": self.demo_client,
             "process_stage": process.get("stage", 1),
             "process_status": process.get("status"),
             "stage": stage,
