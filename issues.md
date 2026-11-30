@@ -59,8 +59,7 @@ flowchart TB
         identificar --> aprobacion{"¿Dirección aprobó<br/>el proyecto?"}
         aprobacion -->|No| fin["Registrar el rechazo<br/>y cerrar el flujo"]
         aprobacion -->|Sí| prioridad["Preguntar la prioridad<br/>en la cola actual"]
-        prioridad --> presupuesto["Preguntar el presupuesto<br/>aprobado"]
-        presupuesto --> arquitecto["Preguntar el arquitecto asignado"]
+        prioridad --> arquitecto["Preguntar el arquitecto asignado"]
         arquitecto --> confirmar["Resumir los datos y las acciones;<br/>pedir confirmación a Stuart"]
         confirmar --> repo["Crear el repo desde el template<br/>y cargar los insumos aprobados"]
         repo --> entrega["Crear y asignar el issue<br/>de arquitectura"]
@@ -77,7 +76,7 @@ flowchart TB
 
 **Entrada:** paquete del proyecto preparado y aprobado por el Engagement Manager, con los tres PDF: resumen ejecutivo, presentación y transcripción limpia. La reunión y la decisión de dirección ocurren fuera del sistema; el agente no presenta, responde preguntas ni organiza votaciones.
 
-**Flujo conversacional:** Stuart inicia la gestión desde un chat de IA conectado al MCP. El MCP le pregunta cuál proyecto quiere gestionar y, para ese proyecto, si dirección aprobó o rechazó su continuación. Si fue rechazado, registra la decisión y termina el flujo. Si fue aprobado, pregunta en orden la prioridad del proyecto en la cola actual, el presupuesto autorizado y el arquitecto asignado. Luego presenta un resumen de la decisión y los datos, explica que creará el repositorio desde el template, cargará los insumos aprobados y abrirá el issue de arquitectura asignado; solo continúa cuando Stuart confirma.
+**Flujo conversacional:** Stuart inicia la gestión desde un chat de IA conectado al MCP. El MCP le pregunta cuál proyecto quiere gestionar y, para ese proyecto, si dirección aprobó o rechazó su continuación. Si fue rechazado, registra la decisión y termina el flujo. Si fue aprobado, pregunta en orden la prioridad del proyecto en la cola actual y el arquitecto asignado. Luego presenta un resumen de la decisión y los datos, explica que creará el repositorio desde el template, cargará los insumos aprobados y abrirá el issue de arquitectura asignado; solo continúa cuando Stuart confirma.
 
 **Resultado:** un rechazo queda registrado sin crear recursos en GitHub. Tras la confirmación de Stuart para un proyecto aprobado, el MCP registra la decisión y los datos acordados, crea el repositorio a partir de `aws-cloud-consulting-project-template`, carga los insumos aprobados y crea el issue de arquitectura asignado al arquitecto indicado.
 
@@ -86,7 +85,7 @@ flowchart TB
 - [ ] Al iniciar, el MCP pregunta cuál proyecto preparado quiere gestionar Stuart.
 - [ ] Para el proyecto elegido, el MCP pregunta si dirección aprobó o rechazó su continuación.
 - [ ] Si fue rechazado, registra la decisión y no crea repositorio ni issue.
-- [ ] Si fue aprobado, pregunta la prioridad en la cola actual, el presupuesto aprobado y el arquitecto asignado.
+- [ ] Si fue aprobado, pregunta la prioridad en la cola actual y el arquitecto asignado.
 - [ ] Antes de crear recursos, presenta a Stuart un resumen de los datos y las acciones previstas, y espera su confirmación.
 - [ ] Tras la confirmación, valida y persiste la decisión y los datos; crea el repositorio desde `aws-cloud-consulting-project-template`, carga los insumos aprobados y crea el issue de arquitectura asignado al arquitecto.
 
@@ -111,7 +110,6 @@ flowchart TB
             agenteBaselines --> cambios --> aprobacionBaseline --> catalogo
         end
         arquitecto -.-> agenteProyecto
-        arquitecto -.-> agenteBaselines
         agenteProyecto <-->|GitHub MCP| catalogo
         diseno --> pr["El agente abre el PR de arquitectura"]
         pr --> aprobacion["Arquitecto revisa y aprueba"]
@@ -121,6 +119,8 @@ flowchart TB
         classDef handoff fill:#ecfdf5,stroke:#059669,color:#064e3b;
         class arquitecto inicio;
         class entrega handoff;
+        style proyecto stroke:#94a3b8;
+        style baselines stroke:#94a3b8;
     end
     style lienzo fill:#ffffff,stroke:#ffffff,stroke-width:128px;
 ```

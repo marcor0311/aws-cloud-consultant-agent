@@ -635,7 +635,7 @@ class LiveDashboardFlow(DashboardFlow):
             at += timedelta(seconds=max(3, len(said.split()) * 0.4 + 1.5))
         ended = at + timedelta(seconds=20)
 
-        def iso(value):
+        def iso(value: datetime) -> str:
             return (
                 value.astimezone(timezone.utc)
                 .isoformat(timespec="seconds")
