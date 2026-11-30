@@ -42,6 +42,7 @@ const APPROVAL_LABELS = {
   confirm_creation: "Confirmar apertura",
 };
 let currentState;
+let lastReply = "";
 let waiting = false;
 
 function element(tag, text, className) {
@@ -56,6 +57,7 @@ function append(author, text) {
   line.dataset.author = author;
   line.append(element("strong", author), document.createTextNode(text));
   chat.append(line);
+  if (author !== "Tú") lastReply = text;
   chat.scrollTop = chat.scrollHeight;
 }
 
@@ -146,9 +148,9 @@ function showStatus(state, animate = false) {
   byId("mail-panel").hidden = live;
   byId("activity").hidden = !live;
   if (live) byId("activity-agent").textContent = activityLabel(state);
-  byId("live-panel").hidden = !live;
   if (live) {
-    byId("live-status").textContent = state.reply;
+    // The chat already shows the reply; only surface updates that arrive by polling.
+    byId("live-status").textContent = state.reply === lastReply ? "" : state.reply;
     const meet = byId("meet");
     meet.hidden = !state.meet_url?.startsWith("https://meet.google.com/");
     if (!meet.hidden) meet.href = state.meet_url;
@@ -159,6 +161,9 @@ function showStatus(state, animate = false) {
       row.append(link);
       return row;
     }));
+    byId("live-panel").hidden = !byId("live-status").textContent && meet.hidden && !state.documents.length;
+  } else {
+    byId("live-panel").hidden = true;
   }
   byId("client-code").textContent = state.demo_client_code;
   renderRecords(byId("mail"), state.mail.map((mail) => {

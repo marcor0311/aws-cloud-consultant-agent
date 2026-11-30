@@ -121,9 +121,9 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
         expect(page.locator("#human-name")).to_have_text("Cliente")
         for i in range(6):
             stages.nth(i).click()
-            page.get_by_role("button", name="Ver recorrido").click()
+            page.get_by_role("button", name="Ver detalle").click()
             expect(page.locator("#walkthrough li").first).to_be_visible()
-            page.get_by_role("button", name="Ocultar recorrido").click()
+            page.get_by_role("button", name="Ocultar detalle").click()
         stages.nth(3).click()
         expect(page.locator("#detail-owner")).to_contain_text("FinOps Analyst")
         stages.nth(0).click()
