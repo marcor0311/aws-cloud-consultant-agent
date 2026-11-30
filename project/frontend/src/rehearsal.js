@@ -115,7 +115,10 @@ function showBoard(state) {
   byId("board").hidden = !state.board;
   if (!state.board) return;
   const count = state.board.filter((member) => member.choice).length;
+  const complete = count === state.board.length;
   byId("vote-count").textContent = `${count} de ${state.board.length} votos registrados`;
+  // Once every member voted, keep only the tally so the chat gets the space back.
+  byId("votes").hidden = complete;
   const rows = state.board.map(({id, name, choice}) => {
     const row = element("li");
     row.append(element("strong", name));
@@ -170,7 +173,9 @@ function showStatus(state, animate = false) {
     const code = mail.subject === "Código de verificación";
     return {title: mail.subject, text: code ? mail.body : localDate.format(new Date(mail.body)), code};
   }), "Sin mensajes");
-  renderRecords(byId("handoffs"), state.handoffs.map((handoff) => {
+  // Each revision repeats a handoff; show only the latest one per route.
+  const latest = new Map(state.handoffs.map((handoff) => [`${handoff.from_phase}:${handoff.to_phase}`, handoff]));
+  renderRecords(byId("handoffs"), [...latest.values()].map((handoff) => {
     const from = PHASE_NAMES[handoff.from_phase] || handoff.from_phase;
     const to = PHASE_NAMES[handoff.to_phase] || handoff.to_phase;
     const revision = handoff.revision ? ` · revisión ${handoff.revision}` : "";
@@ -180,7 +185,9 @@ function showStatus(state, animate = false) {
     };
   }), "Sin traspasos registrados");
   showPackage(state.package);
-  if (state.stage === "review" || state.stage === "script") byId("review").open = true;
+  const reviewing = (stage) => stage === "review" || stage === "script";
+  if (reviewing(state.stage)) byId("review").open = true;
+  else if (previous && reviewing(previous.stage)) byId("review").open = false;
   showBoard(state);
   assignment.hidden = state.architects.length === 0;
   if (!assignment.hidden) {
