@@ -1,23 +1,23 @@
 const AGENTS = [
   {
     title: "Agenda y preparación",
-    owner: "Agente 1 · Engagement Manager",
-    person: "Cliente · Stuart", initials: "C / S",
+    owner: "Agente 1: Engagement Manager",
+    person: "Cliente y Stuart", initials: "C / S",
     review: "El cliente verifica su correo y confirma la cita. Stuart aprueba los insumos.",
     output: "Resumen ejecutivo, presentación y transcripción aprobados para Dirección.",
     transfer: "preparation:stage-2",
     steps: [
       ["Solicitar la reunión y verificar el correo", "Cliente"],
       ["Consultar disponibilidad y confirmar la cita", "Cliente"],
-      ["Explicar las necesidades del negocio en la reunión", "Cliente · Stuart"],
+      ["Explicar las necesidades del negocio en la reunión", "Cliente y Stuart"],
       ["Preparar los insumos a partir de la transcripción"],
       ["Revisar y aprobar los insumos antes de enviarlos a Dirección", "Stuart"],
     ],
   },
   {
     title: "Apertura",
-    owner: "Agente 2 · Meeting Assistant",
-    person: "Dirección · Stuart", initials: "D / S",
+    owner: "Agente 2: Meeting Assistant",
+    person: "Dirección y Stuart", initials: "D / S",
     review: "Dirección decide fuera del sistema. Stuart registra la decisión y confirma la apertura.",
     output: "Repositorio con los insumos aprobados e issue asignado a Arquitectura.",
     transfer: "project-opening:architecture",
@@ -31,7 +31,7 @@ const AGENTS = [
   },
   {
     title: "Arquitectura",
-    owner: "Agente 3 · Cloud Solutions Architect",
+    owner: "Agente 3: Cloud Solutions Architect",
     person: "Arquitecto", initials: "A",
     review: "El arquitecto revisa el diseño y cualquier cambio solicitado al catálogo de baselines.",
     output: "Diseño y diagrama aprobados, módulos versionados e issue de FinOps.",
@@ -46,7 +46,7 @@ const AGENTS = [
   },
   {
     title: "FinOps",
-    owner: "Agente 4 · FinOps Analyst",
+    owner: "Agente 4: FinOps Analyst",
     person: "Analista FinOps", initials: "F",
     review: "El analista valida costos y presupuesto. Si necesita ajustes, devuelve el diseño a Arquitectura.",
     output: "Estimación validada, Excel de costos e issue para Ingeniería.",
@@ -60,8 +60,8 @@ const AGENTS = [
   },
   {
     title: "Ingeniería",
-    owner: "Agente 5 · Cloud Infrastructure Engineer",
-    person: "Ingeniero · Arquitecto", initials: "I / A",
+    owner: "Agente 5: Cloud Infrastructure Engineer",
+    person: "Ingeniero y Arquitecto", initials: "I / A",
     review: "Ingeniería prepara la entrega. El arquitecto revisa el PR, las pruebas y las evidencias.",
     output: "Infraestructura, documentación y evidencias para el informe ejecutivo.",
     transfer: "stage-5:stage-6",
@@ -74,8 +74,8 @@ const AGENTS = [
   },
   {
     title: "Informe ejecutivo",
-    owner: "Agente 6 · Engagement Manager",
-    person: "Stuart · Dirección", initials: "S / D",
+    owner: "Agente 6: Engagement Manager",
+    person: "Stuart y Dirección", initials: "S / D",
     review: "Stuart aprueba el informe y lo presenta a Dirección.",
     output: "Informe aprobado en PDF, documentos de respaldo y expediente cerrado.",
     steps: [
@@ -242,7 +242,10 @@ export function renderMap(state, {animate = false, busy = false} = {}) {
   const stopped = state.outcome === "rejected" || state.outcome === "cancelled";
   let question = stopped || busy ? null : QUESTIONS[state.stage];
   if (state.mode === "live" && !busy) {
-    if (state.stage === "verify") question = ["Cliente", "Ingresa el código recibido por Gmail."];
+    const demo = state.demo_client;
+    if (state.stage === "identify" && demo) question = ["Cliente", `Escribe el código ${demo.code}. La verificación llegará a ${demo.email}.`];
+    if (state.stage === "confirm_client" && demo) question = ["Cliente", `Confirma el código. La verificación se enviará a ${demo.email}.`];
+    if (state.stage === "verify") question = ["Cliente", demo ? `Ingresa el código de 6 dígitos que llegó a ${demo.email}` : "Ingresa el código recibido por Gmail."];
     if (state.stage === "meeting") question = null;
   }
   const handoffs = new Set(state.handoffs.map((handoff) => `${handoff.from_phase}:${handoff.to_phase}`));
@@ -265,7 +268,7 @@ export function renderMap(state, {animate = false, busy = false} = {}) {
       if (state.outcome === "cancelled") text = "Cancelado";
     }
     node.dataset.state = tone;
-    node.setAttribute("aria-label", `${AGENTS[index].title} · ${text}`);
+    node.setAttribute("aria-label", `${AGENTS[index].title}, ${text}`);
     label.textContent = text;
     person.classList.toggle("is-waiting", isWaiting);
     link.classList.toggle("is-waiting", isWaiting);
