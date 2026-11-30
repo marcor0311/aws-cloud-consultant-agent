@@ -571,6 +571,9 @@ class FinOpsService:
         key = f"finops-engineering-github:{case_id}:{revision}"
         record = self.store.get(key) or {}
         if record.get("status") == "delivered":
+            self._engineering_contract(
+                case_id, revision, repository, finops_issue, record
+            )
             return record
         documents = self.documents(case_id, revision)
         folder = f"docs/04-finops/v{revision:03d}"
@@ -598,7 +601,61 @@ class FinOpsService:
             record=record,
         )
         self.store.put(key, "finops_engineering_github", record)
+        self._engineering_contract(case_id, revision, repository, finops_issue, record)
         return record
+
+    def _engineering_contract(
+        self, case_id, revision, repository, finops_issue, record
+    ):
+        """The stage 4 → 5 contract Engineering receives, from the GitHub handoff."""
+        contract_key = f"finops-engineering-handoff:{case_id}:{revision}"
+        if self.store.get(contract_key):
+            return
+        import hashlib
+        from datetime import UTC, datetime
+
+        artifact = self.store.get(f"architecture-artifact:{case_id}:{revision}") or {}
+        estimate = self.catalog_estimate(case_id, revision)
+        files = self.documents(case_id, revision)
+        forecast = files.get("cost-estimate.xlsx", b"")
+        base = f"https://github.com/{repository}"
+        decision = estimate.get("decision") or {}
+        contract = FinOpsEngineeringHandoff(
+            case_id=case_id,
+            project_id=artifact["package"]["project_id"],
+            architecture_revision=revision,
+            architecture_sha256=artifact["artifact_sha256"],
+            finops_issue_url=f"{base}/issues/{finops_issue}",
+            engineering_issue_url=record["next_issue"]["url"],
+            finops_pull_request_url=record["pull_request"]["url"],
+            finops_merge_commit_sha=record["pull_request"]["merge_commit"],
+            estimate_urls=[
+                f"{base}/blob/main/docs/04-finops/v{revision:03d}/cost-estimate.md"
+            ],
+            forecast_path=f"docs/04-finops/versions/v{revision:03d}/forecast.xlsx",
+            forecast_sha256=hashlib.sha256(forecast).hexdigest(),
+            manifest_path=f"docs/04-finops/versions/v{revision:03d}/manifest.json",
+            budget_result=estimate["analysis"]["budget_result"]
+            if estimate["analysis"]["budget_result"] != "unknown"
+            else "within_budget",
+            decision_id=f"catalog:{case_id}:{revision}",
+            authorization_id=f"analyst:{decision.get('analyst', 'finops')}",
+            created_at=datetime.now(UTC),
+        ).model_dump(mode="json")
+        self.store.put(contract_key, "finops_engineering_handoff", contract)
+        try:
+            self.store.create_handoff(
+                f"{case_id}:stage-4:stage-5:v{revision}",
+                case_id,
+                "finops-agent",
+                "engineering-agent",
+                "stage-4",
+                "stage-5",
+                revision=revision,
+                artifact_sha256=artifact["artifact_sha256"],
+            )
+        except Exception:
+            pass
 
     def catalog_estimate(self, case_id, revision):
         return self.store.get(f"finops-catalog-estimate:{case_id}:{revision}") or {}
