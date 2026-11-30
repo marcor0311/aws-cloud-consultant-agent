@@ -766,9 +766,9 @@ class WorkflowRuntime:
         messages = {
             "blocked": "La preparación está detenida; revisá el motivo de la tarea antes de reintentar.",
             "processing": "Estoy generando los documentos; todavía no están terminados.",
-            "queued": "La preparación está en cola para el worker; los documentos aún no están listos.",
+            "queued": "La transcripción está recibida y los documentos están en espera de generarse.",
             "idle": "Todavía no hay una tarea de generación activa para este proyecto.",
-            "paused": "La transcripción está guardada, pero la preparación quedó pausada esperando un borrador. El worker debe retomarla con el proveedor configurado.",
+            "paused": "La transcripción está guardada, pero la generación de documentos quedó en pausa. Se retomará cuando el procesamiento con IA esté activo.",
         }
         if self.settings.mode == "live":
             state = self.service.graph.inspect(

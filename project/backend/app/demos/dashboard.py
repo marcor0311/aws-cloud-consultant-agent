@@ -116,6 +116,72 @@ def dashboard(flow):
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
 
+    class Transcript(BaseModel):
+        text: str = Field(min_length=1, max_length=100000)
+
+    @app.post("/rehearsal/transcript")
+    def transcript(message: Transcript, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        check_origin(request)
+        if not isinstance(flow, LiveDashboardFlow):
+            raise HTTPException(404, "La simulación está disponible en modo en vivo.")
+        with lock:
+            try:
+                return flow.simulate_meeting(message.text)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+
+    class Project(BaseModel):
+        name: str = Field(default="", max_length=80)
+        company: str = Field(default="", max_length=80)
+
+    def live_only():
+        if not isinstance(flow, LiveDashboardFlow):
+            raise HTTPException(404, "Los proyectos están disponibles en modo en vivo.")
+
+    def guarded(action, *args):
+        with lock:
+            try:
+                return action(*args)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+
+    @app.post("/rehearsal/chatgpt/login")
+    def chatgpt_login(request: Request):
+        check_origin(request)
+        live_only()
+        return guarded(flow.chatgpt_login)
+
+    @app.post("/rehearsal/chatgpt/logout")
+    def chatgpt_logout(request: Request):
+        check_origin(request)
+        live_only()
+        return guarded(flow.chatgpt_logout)
+
+    @app.post("/rehearsal/generate")
+    def generate(request: Request):
+        check_origin(request)
+        live_only()
+        return guarded(flow.generate_documents)
+
+    @app.post("/rehearsal/projects")
+    def create_project(body: Project, request: Request):
+        check_origin(request)
+        live_only()
+        return guarded(flow.create_project, body.name, body.company)
+
+    @app.put("/rehearsal/projects/{project_id}")
+    def rename_project(project_id: str, body: Project, request: Request):
+        check_origin(request)
+        live_only()
+        return guarded(flow.rename_project, project_id, body.name, body.company)
+
+    @app.post("/rehearsal/projects/{project_id}/select")
+    def select_project(project_id: str, request: Request):
+        check_origin(request)
+        live_only()
+        return guarded(flow.select_project, project_id)
+
     @app.post("/rehearsal/vote")
     def vote(message: Vote, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -128,16 +194,71 @@ def dashboard(flow):
 
     if isinstance(flow, LiveDashboardFlow):
 
+        @app.post("/rehearsal/architecture/decision")
+        def architecture_decision(message: Vote, request: Request, response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            check_origin(request)
+            with lock:
+                try:
+                    return flow.architecture_decision(message.approve)
+                except ValueError as error:
+                    raise HTTPException(409, str(error)) from None
+
+        @app.get("/rehearsal/documents.zip")
+        def documents_zip():
+            import io
+            import zipfile
+
+            with lock:
+                files = flow.documents()
+            if not files:
+                raise HTTPException(404, "Todavía no hay documentos.")
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                for file in files:
+                    if Path(file["path"]).is_file():
+                        archive.write(file["path"], file["name"])
+                    else:
+                        with lock:
+                            data = flow.document_bytes(file["name"])
+                        if data is not None:
+                            archive.writestr(file["name"], data)
+            name = flow.archive_name()
+            return Response(
+                buffer.getvalue(),
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{name}"',
+                    "Cache-Control": "no-store",
+                },
+            )
+
         @app.get("/rehearsal/documents/{name}")
-        def document(name: str):
+        def document(name: str, download: bool = False):
             with lock:
                 file = flow.document(name)
             if not file:
                 raise HTTPException(404, "Documento no disponible.")
+            disposition = "attachment" if download else "inline"
+            if not Path(file["path"]).is_file():
+                with lock:
+                    data = flow.document_bytes(name)
+                if data is None:
+                    raise HTTPException(404, "Documento no disponible.")
+                return Response(
+                    data,
+                    media_type=file["media_type"],
+                    headers={
+                        "Content-Disposition": f'{disposition}; filename="{file["name"]}"',
+                        "Cache-Control": "no-store",
+                    },
+                )
+            # Inline for the preview; attachment when the user downloads it.
             return FileResponse(
                 file["path"],
                 media_type=file["media_type"],
                 filename=file["name"],
+                content_disposition_type="attachment" if download else "inline",
                 headers={"Cache-Control": "no-store"},
             )
 
@@ -177,7 +298,7 @@ def rehearsal(directory, *, now=None):
 
 
 @contextmanager
-def live_dashboard(case_id):
+def live_dashboard(case_id, reset=False):
     load_environment()
     settings = WorkflowSettings.from_environment()
     if (
@@ -193,6 +314,7 @@ def live_dashboard(case_id):
     with ExitStack() as resources:
         runtime = create_runtime(settings)
         resources.callback(runtime.close)
+        start_worker(resources)
         saver = resources.enter_context(open_checkpointer(settings.checkpoint_url))
         portal = resources.enter_context(start_blocking_portal())
         allowed = {
@@ -213,14 +335,44 @@ def live_dashboard(case_id):
         env.update(CALENDAR_ASSISTANT_MODE="live", WORKFLOW_ENABLED="1")
         client = resources.enter_context(httpx.Client(timeout=30, trust_env=False))
         interpreter = LocalScheduleInterpreter(
-            client, os.getenv("DASHBOARD_OLLAMA_MODEL", "qwen3:1.7b-q4_K_M")
+            client, os.getenv("DASHBOARD_OLLAMA_MODEL", "qwen3:4b")
         )
         interpreter.warm_up()
         flow = LiveDashboardFlow(
-            runtime, saver, portal, resources, env, interpreter, case_id
+            runtime, saver, portal, resources, env, interpreter, case_id, reset
         )
         flow.demo_client = demo_client()
         yield dashboard(flow)
+
+
+def start_worker(resources):
+    """The document worker runs with the dashboard and stops with it."""
+    import subprocess
+    import sys
+
+    # The worker exits on its own if the dashboard dies without a clean shutdown.
+    watchdog = (
+        "import os, runpy, threading, time\n"
+        "parent = os.getppid()\n"
+        "def watch():\n"
+        "    while os.getppid() == parent:\n"
+        "        time.sleep(1)\n"
+        "    os._exit(0)\n"
+        "threading.Thread(target=watch, daemon=True).start()\n"
+        "runpy.run_module('app.worker', run_name='__main__')\n"
+    )
+    worker = subprocess.Popen(
+        [sys.executable, "-c", watchdog], cwd=Path(__file__).resolve().parents[2]
+    )
+
+    def stop():
+        worker.terminate()
+        try:
+            worker.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+
+    resources.callback(stop)
 
 
 def demo_client():
@@ -246,13 +398,18 @@ def main():
         help="Ejecutar el ensayo con proveedores ficticios.",
     )
     parser.add_argument("--case", help="Retomar un expediente en vivo ya registrado.")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Empezar una demo nueva en vez de retomarla.",
+    )
     args = parser.parse_args()
     if args.offline and args.case:
         parser.error("--case está disponible en modo en vivo.")
     server = (
         rehearsal(Path(mkdtemp(prefix="consultant-dashboard-")))
         if args.offline
-        else live_dashboard(args.case)
+        else live_dashboard(args.case, args.reset)
     )
     with server as app:
         uvicorn.run(app, host="127.0.0.1", port=args.port)

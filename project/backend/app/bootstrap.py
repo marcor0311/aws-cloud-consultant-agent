@@ -336,28 +336,13 @@ def create_runtime(
                 settings.slack_token, settings.slack_user_id
             )
             if drafter is None and settings.preparation_provider == "chatgpt":
-                import httpx
-
-                from app.core.config import private_path
                 from app.integrations.ai.chatgpt_preparer import ChatGPTPreparer
-                from app.integrations.ai.plan_session import PlanSession
 
-                def session_factory():
-                    client = httpx.Client(timeout=120, follow_redirects=False)
-                    resources.callback(client.close)
-                    return PlanSession(
-                        client,
-                        private_path("chatgpt/meeting-assistant"),
-                        "http://127.0.0.1:8767/auth/callback",
-                    )
-
-                drafter = ChatGPTPreparer(
-                    session_factory,
-                    settings.openai_model,
+                drafter = ChatGPTPreparer.from_settings(
+                    settings,
                     store,
+                    resources,
                     allow_inference=settings.inference_enabled,
-                    max_output_tokens=settings.preparation_max_output_tokens,
-                    max_attempts=settings.preparation_max_attempts,
                 )
             elif drafter is None:
                 drafter = OpenAIPreparer(

@@ -3,20 +3,20 @@
 El worker procesa la transcripción completa de Stuart como fuente del proyecto y
 publica exactamente cinco archivos en `insumos/<case_id>/`, en la raíz:
 
-- `resumen-reunion.pdf`: objetivo, problema, alcance, necesidades, requisitos,
-  integraciones, restricciones, presupuesto, plazos, riesgos y decisiones.
-- `ficha-proyecto.pdf`: síntesis ejecutiva del encargo, límites, inversión y plazos.
-- `presentacion.html`: presentación corporativa autónoma, con fuentes locales.
+- `resumen-reunion.pdf`: una página con objetivo, acuerdos, responsables, plazos y pendientes.
+- `ficha-proyecto.pdf`: una página con los importes, fechas, volúmenes, condiciones y niveles de servicio exactos del encargo.
+- `presentacion.html`: presentación ejecutiva autónoma 16:9, con cifras, cronología y relaciones visuales.
 - `presentacion.pdf`: las mismas diapositivas, impresas desde el HTML con Chromium.
-- `transcripcion.pdf`: texto íntegro, en orden, sin resumir ni sustituir palabras.
+- `transcripcion.md`: texto original íntegro en UTF-8, sin reescritura.
 
 Se reutiliza el generador corporativo `integrations/insumos_export.py`, la plantilla
 `insumos_assets/presentation.html` y Lato. La referencia visual vigente está en
 `insumos temporales de agente 1/` y `docs/design/`; no es un exportador retirado.
 `ProcessedMeeting.corporate_insumos` adapta el contenido a `MeetingTranscript` y
 `MeetingInsumos`. No rellena métricas, fechas, participantes, recomendaciones ni
-compromisos ausentes. Las diapositivas extensas se distribuyen en continuaciones
-con las composiciones existentes, conservando todos sus puntos.
+compromisos ausentes. Las nuevas preparaciones usan una página por PDF ejecutivo
+y una presentación corta. Los paquetes preparados anteriormente siguen siendo
+legibles.
 `processed_documents.py` solo publica y registra los archivos del generador
 corporativo; ya no contiene maquetación alternativa.
 
@@ -39,15 +39,15 @@ open "insumos/<case_id>/resumen-reunion.pdf"
 open "insumos/<case_id>/ficha-proyecto.pdf"
 open "insumos/<case_id>/presentacion.html"
 open "insumos/<case_id>/presentacion.pdf"
-open "insumos/<case_id>/transcripcion.pdf"
+open "insumos/<case_id>/transcripcion.md"
 ```
 
 La publicación termina antes de notificar `awaiting_review`. Antes de aprobar se
 verifican de nuevo los hashes de los archivos; la aprobación expresa acepta los
 cinco como conjunto sin guion ni otra revisión. Los mismos bytes aprobados quedan
 en SQL para la entrega al agente 2, junto con su manifiesto y la revisión.
-Los contratos anteriores de tres archivos y los de cuatro/cinco/seis archivos con
-transcripción Markdown y eventual guion conservan sus manifiestos y aprobaciones.
+Los contratos anteriores de tres a seis archivos conservan sus manifiestos y
+aprobaciones, incluidas las entregas con transcripción PDF.
 No se migran automáticamente expedientes ya aprobados.
 
 Para reexportar una revisión pendiente usando el contenido ya guardado, sin modelo:
@@ -61,6 +61,24 @@ WORKFLOW_INFERENCE_ENABLED=0 .venv/bin/python -m app.cli.workflow preparation-re
 Crea una revisión nueva para revisión humana, conserva la fuente y los registros
 anteriores y usa el mismo publicador del worker. Cada nueva llamada real al modelo
 requiere autorización expresa por ejecución; reexportar no la realiza.
+
+### Vista previa y reproducción
+
+El worker de ChatGPT y la vista previa comparten configuración, preparación y
+renderizado. Las marcas de captura se retiran de la entrada del modelo. El
+Markdown conserva el texto recibido, incluidas sus marcas. Al usar al menos el
+90 % del presupuesto de salida, el evento de inferencia registra
+`near_output_limit` y el worker emite un aviso.
+
+Para inspeccionar el resultado de un `ProcessedMeeting` guardado, pasar el JSON
+del paquete y el texto original al comando local. Abrir la carpeta de salida
+para revisar los archivos sin reescribir los de una revisión publicada.
+
+```sh
+cd project/backend
+.venv/bin/python -m app.cli.insumos_preview --package /ruta/paquete.json \
+  --transcript /ruta/transcripcion.md --output /ruta/resultado
+```
 
 ## Compatibilidad con la preparación anterior
 
@@ -131,12 +149,11 @@ aprobada y la entrega al agente 2 conservan el contrato de seis archivos y su
 manifiesto; las notas de entrada permanecen consultables en el expediente y sus
 artefactos, sin añadir un séptimo archivo al manifiesto.
 
-## Transcripción de Stuart: Nike Lindora
+## Exportación histórica del fixture de Nike Lindora
 
-`insumos temporales de agente 1/` está directamente en la raíz y contiene
-los cuatro documentos (ficha PDF, resumen PDF y presentación HTML y PDF), junto con
-`transcripcion-reunion-nike.md`, la transcripción completa de la reunión. No hay otra
-carpeta `insumos/` que los envuelva.
+La carpeta `insumos temporales de agente 1/` contiene la vista previa vigente según
+el contrato descrito al inicio. El exportador histórico de esta sección escribe en
+la misma carpeta y usa el nombre `transcripcion-reunion-nike.md` para su fixture.
 
 La transcripción original, su versión legible, la revisión del ensayo y el contenido
 validado se conservan en `project/backend/fixtures/nike-lindora-stuart/`.

@@ -95,7 +95,9 @@ class PreparationNodes:
                     "solo se genera después de aprobar la presentación. "
                     "Guardar el borrador y pedir revisión al Engagement Manager."
                 ),
-                "schema": self.package_model.model_json_schema(),
+                "schema": self.package_model.model_json_schema()
+                if self.package_model is ExecutivePackage
+                else self.package_model.generation_schema(),
                 "transcript": state["transcript"],
                 "meeting_notes": state.get("meeting_notes", ""),
                 "feedback": state.get("feedback", ""),

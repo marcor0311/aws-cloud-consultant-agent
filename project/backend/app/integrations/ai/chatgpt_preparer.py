@@ -2,14 +2,21 @@
 
 import hashlib
 import json
+import logging
 from uuid import uuid4
 
 import httpx
 from openai import APIError, OpenAI
 
+from app.core.config import private_path
 from app.integrations.ai.oauth import RESOURCE, DemoError, checked
+from app.integrations.ai.plan_session import PlanSession
 from app.integrations.errors import ConfigurationError
-from app.preparation.processing import PROCESSOR_INSTRUCTIONS, ProcessedMeeting
+from app.preparation.processing import (
+    PROCESSOR_INSTRUCTIONS,
+    ProcessedMeeting,
+    transcript_for_preparation,
+)
 
 
 def generation_key(state):
@@ -35,14 +42,49 @@ class ChatGPTPreparer:
         allow_inference=False,
         max_output_tokens=6000,
         max_attempts=3,
+        reasoning_effort="medium",
     ):
         self.session, self.model, self.store = session, model, store
         self.allow_inference = allow_inference
         self.max_output_tokens = max_output_tokens
         self.max_attempts = max_attempts
+        self.reasoning_effort = reasoning_effort
+
+    @classmethod
+    def from_settings(
+        cls, settings, store, resources, *, allow_inference, model=None, effort=None
+    ):
+        def session_factory():
+            client = resources.enter_context(
+                httpx.Client(timeout=300, follow_redirects=False)
+            )
+            return PlanSession(
+                client,
+                private_path("chatgpt/meeting-assistant"),
+                "http://127.0.0.1:8767/auth/callback",
+            )
+
+        return cls(
+            session_factory,
+            model or settings.openai_model,
+            store,
+            allow_inference=allow_inference,
+            max_output_tokens=settings.preparation_max_output_tokens,
+            max_attempts=settings.preparation_max_attempts,
+            reasoning_effort=effort or settings.preparation_reasoning_effort,
+        )
+
+    def _take_grant(self, case_id):
+        """A one-time authorization the user gave for this case from the dashboard."""
+        key = f"inference-grant:{case_id}"
+        grant = self.store.get(key)
+        if not grant or grant.get("used"):
+            return False
+        self.store.put(key, "inference_grant", {**grant, "used": True})
+        return True
 
     def __call__(self, state):
-        if not self.allow_inference:
+        if not self.allow_inference and not self._take_grant(state["case_id"]):
             raise ConfigurationError("real_inference_requires_explicit_activation")
         if not self.model:
             raise ConfigurationError("configure_workflow_model")
@@ -93,13 +135,19 @@ class ChatGPTPreparer:
             "generation_key": key,
             "revision": state.get("revision", 0) + 1,
             "model": self.model,
-            "reasoning_effort": "low",
+            "reasoning_effort": self.reasoning_effort,
             "max_output_tokens": self.max_output_tokens,
             "authentication": "chatgpt_plan_oauth",
             "api_key_fallback": False,
         }
         self.store.event(
             f"{attempt_id}:started", case_id, "preparation.inference_started", receipt
+        )
+        # The dashboard shows this while the model writes the content.
+        self.store.put(
+            f"generation-progress:{case_id}",
+            "generation_progress",
+            {"phase": "model", "files": [], "started": self.store.clock()},
         )
         parts, response = {}, None
         status = "failed"
@@ -108,7 +156,7 @@ class ChatGPTPreparer:
                 model=self.model,
                 store=False,
                 stream=True,
-                reasoning={"effort": "low"},
+                reasoning={"effort": self.reasoning_effort},
                 max_output_tokens=self.max_output_tokens,
                 instructions=PROCESSOR_INSTRUCTIONS,
                 input=[
@@ -116,7 +164,9 @@ class ChatGPTPreparer:
                         "role": "user",
                         "content": json.dumps(
                             {
-                                "transcript": state["transcript"],
+                                "transcript": transcript_for_preparation(
+                                    state["transcript"]
+                                ),
                                 "feedback": state.get("feedback", ""),
                             },
                             ensure_ascii=False,
@@ -128,7 +178,7 @@ class ChatGPTPreparer:
                         "type": "json_schema",
                         "name": "executive_package",
                         "strict": True,
-                        "schema": ProcessedMeeting.model_json_schema(),
+                        "schema": ProcessedMeeting.generation_schema(),
                     }
                 },
             ) as stream:
@@ -173,6 +223,19 @@ class ChatGPTPreparer:
                 if response and response.usage
                 else None,
             )
+            usage = receipt["usage"] or {}
+            output_tokens = usage.get("output_tokens") or 0
+            receipt["near_output_limit"] = (
+                output_tokens * 10 >= self.max_output_tokens * 9
+            )
+            if receipt["near_output_limit"]:
+                logging.getLogger(__name__).warning(
+                    "Preparación %s cerca del límite: %s/%s tokens de salida (estado %s).",
+                    case_id,
+                    output_tokens,
+                    self.max_output_tokens,
+                    status,
+                )
             self.store.event(
                 f"{attempt_id}:finished",
                 case_id,

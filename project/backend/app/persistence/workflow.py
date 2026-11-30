@@ -112,7 +112,14 @@ notes = Table(
     Column("text", String, nullable=False),
     Column("created_at", Float, nullable=False),
 )
-
+architects = Table(
+    "workflow_architects",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("name", String(160), nullable=False),
+    Column("github_login", String(39), nullable=False, unique=True),
+    Column("active", Integer, nullable=False, default=1),
+)
 
 class WorkflowStore:
     def __init__(self, url: str, clock=time.time):
@@ -125,6 +132,18 @@ class WorkflowStore:
                     path.touch(mode=0o600)
         self.engine = create_engine(url, pool_pre_ping=True)
         metadata.create_all(self.engine)
+
+    def architects(self):
+        with self.engine.connect() as db:
+            rows = db.execute(
+                select(architects.c.id, architects.c.name, architects.c.github_login)
+                .where(architects.c.active == 1)
+                .order_by(architects.c.name)
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def architect(self, architect_id):
+        return next((a for a in self.architects() if a["id"] == architect_id), None)
 
     @staticmethod
     def put_in(db, key, kind, payload):

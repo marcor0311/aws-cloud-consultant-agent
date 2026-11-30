@@ -22,7 +22,7 @@ from app.integrations.opening_preview import PreviewGitHub, simulate_board_appro
 from app.persistence.locking import Busy
 from app.preparation.deliveries import SCRIPT_NAME, files_digest
 from app.preparation.insumos import MeetingInsumos, MeetingTranscript
-from app.preparation.processing import CORPORATE_FILENAMES
+from app.preparation.processing import CORPORATE_FILE_SETS
 from app.project_opening.mcp import create_server
 
 ROOT = PROJECT_DIR.parent
@@ -40,7 +40,7 @@ def request_with_delivery(store, request):
     """Resolve a five-file presentation fixture to its exact approved six-file delivery."""
     if (
         len(request["files"]) in {3, 6}
-        or {f["name"] for f in request["files"]} == set(CORPORATE_FILENAMES)
+        or {f["name"] for f in request["files"]} in CORPORATE_FILE_SETS
         or store.get("opening:" + request["case_id"])
     ):
         return request

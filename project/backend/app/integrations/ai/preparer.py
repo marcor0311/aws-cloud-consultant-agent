@@ -6,7 +6,11 @@ import httpx
 
 from app.integrations.errors import ConfigurationError, ProviderError
 from app.preparation.models import MEETING_EVIDENCE_INSTRUCTIONS, ExecutivePackage
-from app.preparation.processing import PROCESSOR_INSTRUCTIONS, ProcessedMeeting
+from app.preparation.processing import (
+    PROCESSOR_INSTRUCTIONS,
+    ProcessedMeeting,
+    transcript_for_preparation,
+)
 from app.preparation.state import meeting_sources
 
 
@@ -46,7 +50,11 @@ class OpenAIPreparer:
                             "role": "user",
                             "content": json.dumps(
                                 {
-                                    "transcript": state["transcript"],
+                                    "transcript": transcript_for_preparation(
+                                        state["transcript"]
+                                    )
+                                    if self.package_model is ProcessedMeeting
+                                    else state["transcript"],
                                     "meeting_notes": state.get("meeting_notes", ""),
                                     "feedback": state.get("feedback", ""),
                                 },
@@ -59,7 +67,9 @@ class OpenAIPreparer:
                             "type": "json_schema",
                             "name": "executive_package",
                             "strict": True,
-                            "schema": self.package_model.model_json_schema(),
+                            "schema": self.package_model.generation_schema()
+                            if self.package_model is ProcessedMeeting
+                            else self.package_model.model_json_schema(),
                         }
                     },
                 },

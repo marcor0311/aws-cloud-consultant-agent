@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import TypedDict
+from typing import Annotated, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -25,6 +25,37 @@ from app.project_opening.conversation import OpeningConversation
 from app.project_opening.graph import build_opening_graph
 from app.project_opening.mcp import create_server as opening_server
 from app.project_opening.service import OpeningService
+
+_DAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+_MONTHS = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+
+
+def _clock_12h(iso: str) -> str:
+    """'2026-12-01T14:00…' -> '2:00pm'."""
+    hour, minute = int(iso[11:13]), iso[14:16]
+    return f"{hour % 12 or 12}:{minute}{'am' if hour < 12 else 'pm'}"
+
+
+def _spoken_day(iso: str) -> str:
+    """'2026-12-01T10:00…' -> 'martes 1 de diciembre'."""
+    from datetime import date
+
+    day = date.fromisoformat(iso[:10])
+    return f"{_DAYS[day.weekday()]} {day.day} de {_MONTHS[day.month - 1]}"
+
 
 COMPANY = "Empresa de prueba"
 EMAIL = "cliente@dashboard.example"
@@ -73,12 +104,20 @@ def draft_rehearsal(state):
     ).validate_sources({"transcript": transcript})
 
 
+def add_history(current, update):
+    """Append chat lines; {"replace": [...]} rewrites the transcript."""
+    if isinstance(update, dict) and "replace" in update:
+        return list(update["replace"])
+    return (current or []) + list(update or [])
+
+
 class ChatState(TypedDict, total=False):
     stage: str
     client_code: str
     slot: str
     meet_url: str
     proposed_day: str | None
+    pending_time: str | None
     started: float
     case_id: str
     opening_session: str
@@ -87,6 +126,8 @@ class ChatState(TypedDict, total=False):
     confirmation: dict | None
     outcome: str
     reply: str
+    # Chat transcript, kept in the checkpoint so a restart shows the whole demo.
+    history: Annotated[list, add_history]
 
 
 class ChatInput(TypedDict, total=False):
@@ -337,7 +378,7 @@ class DashboardFlow:
         )
         if not match:
             return {
-                "reply": "Escribe el día y la hora, por ejemplo «el lunes a las 10:30»."
+                "reply": "¿Qué día y a qué hora le gustaría? Por ejemplo, «el lunes a las 10:30»."
             }
         return self.consult_slot(match["day"], match["time"].strip().rstrip("?!.,"))
 
@@ -352,12 +393,14 @@ class DashboardFlow:
         return {
             "stage": "confirm_slot" if slot else "slot",
             "slot": slot or "",
+            # The MCP asks morning or afternoon; keep the hour for the answer.
+            "pending_time": time if result.get("estado") == "hora_ambigua" else None,
             "reply": (
-                f"Disponible el {slot[:10]} a las {slot[11:16]}, hora de Costa Rica. ¿Confirmas?"
+                f"Perfecto! Tengo libre el {_spoken_day(slot)} a las {_clock_12h(slot)}, hora de Costa Rica. Se lo reservo?"
                 if slot
                 else result.get("error")
                 or result.get("respuesta_para_decir")
-                or "Propón otro día y hora."
+                or "Esa no me calza. ¿Qué otro día u hora le queda bien?"
             ),
         }
 
@@ -367,7 +410,10 @@ class DashboardFlow:
     def confirm_slot(self, state: ChatState, runtime: Runtime[ChatInput]):
         text = runtime.context["text"]
         if text.casefold().strip(" .") == "no":
-            return {"stage": "slot", "reply": "Propón otro día y hora."}
+            return {
+                "stage": "slot",
+                "reply": "Claro, sin problema. ¿Qué otro día u hora le queda mejor?",
+            }
         if not yes(text):
             return self._offer(text)
         booked = self.call(
@@ -380,7 +426,9 @@ class DashboardFlow:
         if booked.get("estado") != "agendada":
             return {
                 "stage": "slot",
-                "reply": booked.get("error", "Propón otro horario."),
+                "reply": booked.get(
+                    "error", "Uy, ese espacio no me quedó libre. ¿Le busco otra hora?"
+                ),
             }
         meetings = [
             m

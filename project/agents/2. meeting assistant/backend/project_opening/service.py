@@ -1,6 +1,6 @@
 """Validate approvals and execute a recoverable opening without deciding business policy."""
 
-from app.preparation.processing import CORPORATE_FILENAMES
+from app.preparation.processing import CORPORATE_FILE_SETS
 from app.project_opening.models import OpeningRequest
 from app.project_opening.ports import OpeningRepository
 from app.workflow.ports import WorkflowExecution
@@ -21,8 +21,9 @@ class OpeningService:
 
     def register(self, value, expected=None):
         request = OpeningRequest.model_validate(value, context={"stored_legacy": True})
-        if len(request.files) not in {3, 6} and {f.name for f in request.files} != set(
-            CORPORATE_FILENAMES
+        if (
+            len(request.files) not in {3, 6}
+            and {f.name for f in request.files} not in CORPORATE_FILE_SETS
         ):
             try:
                 existing = self.repository.get(request.case_id)

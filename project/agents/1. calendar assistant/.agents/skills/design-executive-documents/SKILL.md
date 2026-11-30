@@ -27,15 +27,21 @@ Identificar la decisión concreta solo cuando exista una decisión que realmente
 
 Dar al cuerpo ejecutivo las implicaciones del diseño técnico: continuidad de campaña, autonomía editorial, responsabilidad sobre datos, costo y capacidad de crecimiento. El detalle operativo va en la lectura de apoyo. Consultar [las referencias editoriales](references/editorial-and-production.md) al investigar o cambiar la estructura.
 
-## Tres documentos, tres funciones
+## Cinco archivos para Junta Directiva
 
-**Ficha del proyecto.** Síntesis ejecutiva del encargo y de la solución desarrollada. Abrir con propósito, inversión, fecha y recomendación. Relacionar resultados de negocio con entregables, plan, aceptación y responsabilidad. En este caso, dos páginas son suficientes; no imponer esa extensión a todos los futuros proyectos.
+**Ficha del proyecto (ficha-proyecto.pdf).** Una página A4. Abrir con el presupuesto en moneda original, la fecha crítica y el indicador de capacidad o resultado más útil. Agrupar en filas compactas los importes, partidas, pagos, fechas, horarios, volúmenes, umbrales, niveles de servicio y criterios de aceptación. Mantener los valores y las condiciones exactas de la transcripción. Identificar al responsable de aceptar y los riesgos que afectan el cumplimiento.
 
-**Resumen de reunión.** Registro fiel: fecha, asistentes, resultado, acuerdos, responsabilidades, compromisos y fechas. Conservar las cuestiones materiales y el razonamiento sin reproducir cada intervención ni repetir el resumen en cada página. Distinguir las recomendaciones de los acuerdos. No introducir una propuesta nueva como si el cliente la hubiera aprobado en la reunión.
+**Resumen de reunión (resumen-reunion.pdf).** Una página A4. Exponer fecha, participantes, encargo, acuerdos, responsables, compromisos y pendientes con fecha. Escribir para quienes no asistieron. Si no se solicita una decisión de Junta, presentar para conocimiento y seguimiento.
 
-**Presentación ejecutiva.** Recorrido que se comprende sin consultar la transcripción. Después de la portada, mostrar la síntesis de inversión, resultado, plazo y responsabilidad; luego el plan y la evidencia de apoyo. Usar títulos informativos, una idea principal por diapositiva y diagramas para relaciones, flujos o responsabilidades. Cerrar con controles y seguimiento, no con preguntas genéricas ni con una lista de documentos que ya se están entregando.
+**Presentación ejecutiva (presentacion.html y presentacion.pdf).** Aplicar el enfoque de Frontend Slides para escenario fijo de 1920 × 1080, HTML autónomo y transiciones discretas. Preparar una portada y de cuatro a seis diapositivas. Dar a cada diapositiva un solo mensaje y respaldarlo con cifras grandes, hitos cronológicos o diagramas de responsabilidad. Mostrar la implicación financiera, hitos inamovibles, capacidad, recepción y riesgos o pendientes materiales. Evitar viñetas, continuaciones, eslóganes y texto repetido en el pie. Verificar que HTML y PDF tengan el mismo contenido y que todas las composiciones quepan antes de publicar.
+
+**Transcripción (transcripcion.md).** Guardar el texto original en UTF-8, íntegro y en orden, con sus saltos de línea.
+
+Las guías de [Governance Institute of Australia](https://www.governanceinstitute.com.au/advocacy/guidance-board-papers/) priorizan propósito, información material y concisión. El enfoque de [Penn State](https://writing.engr.psu.edu/assertion_evidence_EA.html) usa un titular que enuncia el mensaje y evidencia visual. La guía de [ONS](https://service-manual.ons.gov.uk/data-visualisation/guidance/chart-text) ayuda a acompañar cada cifra con contexto y etiquetas suficientes.
 
 ## Escritura
+
+Expresar los horarios como 9:00 a. m. o 5:00 p. m. Indicar el período en cada extremo de los rangos y conservar la zona horaria de la reunión. Si el período es ambiguo en la fuente, conservar esa incertidumbre.
 
 Escribir español corporativo, directo y preciso. Cada párrafo debe registrar un hecho, justificar una elección, explicar un resultado o asignar una responsabilidad. Eliminar frases que no cumplen ninguna función.
 
@@ -47,7 +53,7 @@ Mantener una única base de cifras, fechas y alcance para los tres documentos. D
 
 La preferencia vigente es exclusivamente **desktop**. No añadir maquetación móvil, adaptación telefónica ni pruebas de móvil para estos documentos. Esto se refiere al soporte documental; no altera por sí solo los requisitos de dispositivo del producto contratado.
 
-Identidad provisional: **No Name**. Conservar su coherencia sin asociar permanentemente la imagen de un corredor a otros clientes. Fondos claros, tinta azul oscuro, azul de acento y naranja puntual cuando ayude a explicar el caso. Lato local, títulos sin punto final, sin separadores de punto medio, sin códigos inventados y sin tarjetas decorativas.
+Usar el logotipo configurado con presencia visible en el encabezado de los PDF y de cada diapositiva. Conservar su coherencia sin asociar permanentemente la imagen de un corredor a otros clientes. Fondos claros, tinta azul oscuro, azul de acento y naranja puntual cuando ayude a explicar el caso. Lato local, títulos sin punto final, sin separadores de punto medio, sin códigos inventados y sin tarjetas decorativas.
 
 Usar jerarquía de tamaño y espaciado, alineación, márgenes consistentes y líneas finas. Una cifra grande debe tener unidad, período y propósito. Reducir repeticiones antes de reducir el cuerpo de texto. Reservar las referencias de evidencia a un nivel secundario legible; conservar el detalle de procedencia en las fuentes.
 

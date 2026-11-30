@@ -3,12 +3,14 @@
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
+from pypdf import PdfReader
 
 from app.api.dependencies import get_runtime
 from app.bootstrap import create_runtime
@@ -228,15 +230,33 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                 timeline="La transcripción no establece un plazo.",
                 risks=[],
                 decisions=[],
-                presentation=[
-                    {
-                        "title": "Aplicación para ventas",
-                        "bullets": [
-                            "Una aplicación para ventas.",
-                            "Cuatro sucursales.",
-                        ],
-                    }
-                ],
+                presentation=[],
+                editorial={
+                    "board_purpose": "information",
+                    "meeting_context": "Revisión del alcance",
+                    "meeting_rows": [
+                        {
+                            "label": "Encargo",
+                            "text": "Aplicación para cuatro sucursales.",
+                        },
+                    ],
+                    "brief_rows": [
+                        {"label": "Alcance", "text": "Cuatro sucursales."},
+                        {"label": "Presupuesto", "text": "Por confirmar."},
+                    ],
+                    "highlights": [{"label": "4", "text": "Sucursales"}],
+                    "deck": [
+                        {
+                            "layout": "flow",
+                            "title": "Aplicación para cuatro sucursales",
+                            "blocks": [
+                                {"label": "Alcance", "text": "Cuatro sucursales."},
+                                {"label": "Objetivo", "text": "Gestionar las ventas."},
+                            ],
+                            "caption": "",
+                        },
+                    ],
+                },
             )
             private_json(
                 tmp_path / "registration.json",
@@ -267,11 +287,16 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                     )
                 inference_requests.append(request)
                 body = json.loads(request.content)
-                assert text in json.loads(body["input"][0]["content"])["transcript"]
+                model_text = json.loads(body["input"][0]["content"])["transcript"]
+                expected_turns = [
+                    f"{s['speaker']}: {s['text']}" for s in saved["segments"]
+                ]
+                assert model_text == "\n\n".join(expected_turns)
+                assert model_text != text
                 assert "OLD-CATALOG" not in request.content.decode()
                 assert body["store"] is False and body["stream"] is True
                 assert body["max_output_tokens"] == 6000
-                assert body["reasoning"] == {"effort": "low"}
+                assert body["reasoning"] == {"effort": "medium"}
                 assert "background" not in body
                 assert other.open_preparation(case)["status"] == "processing"
                 events = [
@@ -357,19 +382,20 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                         "ficha-proyecto.pdf",
                         "presentacion.html",
                         "presentacion.pdf",
-                        "transcripcion.pdf",
+                        "transcripcion.md",
                     }
-                    from pypdf import PdfReader
-
                     transcript_file = next(
                         f["path"]
                         for f in review["documents"]
-                        if f["name"] == "transcripcion.pdf"
+                        if f["name"] == "transcripcion.md"
                     )
-                    transcript_pdf = " ".join(
-                        p.extract_text() for p in PdfReader(transcript_file).pages
-                    )
-                    assert " ".join(text.split()) in " ".join(transcript_pdf.split())
+                    assert Path(transcript_file).read_text(encoding="utf-8") == text
+                    for document in review["documents"]:
+                        if document["name"] in {
+                            "resumen-reunion.pdf",
+                            "ficha-proyecto.pdf",
+                        }:
+                            assert len(PdfReader(document["path"]).pages) == 1
                     assert other.open_preparation(case)["revision"] == 1
                     assert (
                         other.service.get(case)["state"]["input_hash"] == original_hash
@@ -534,7 +560,7 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                 "ficha-proyecto.pdf",
                 "presentacion.html",
                 "presentacion.pdf",
-                "transcripcion.pdf",
+                "transcripcion.md",
             }
             # The approved corporate bytes flow into agent 2 through the same
             # persisted manifest; no speaker-notes step or inferred approval.

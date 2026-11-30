@@ -171,9 +171,14 @@ MOCK_BOARD ?= 0
 agent2-live:
 	cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.cli.agent2_live $(if $(CASE),--case "$(CASE)",) --model "$(MODEL)" --allow-inference $(if $(filter 1,$(MOCK_BOARD)),--mock-board,) $(if $(EXECUTION_ID),--execution-id "$(EXECUTION_ID)",)
 
+.PHONY: insumos-preview
+# Real inference with your ChatGPT plan: TRANSCRIPT=file OUTPUT=folder [EFFORT=medium].
+insumos-preview:
+	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.cli.insumos_preview --transcript "$(abspath $(TRANSCRIPT))" --output "$(abspath $(OUTPUT))" $(if $(EFFORT),--effort "$(EFFORT)") --allow-inference
+
 .PHONY: dashboard-e2e dashboard-offline
 dashboard-e2e:
-	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.demos.dashboard $(if $(DASHBOARD_PORT),--port "$(DASHBOARD_PORT)") $(if $(CASE),--case "$(CASE)")
+	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.demos.dashboard $(if $(DASHBOARD_PORT),--port "$(DASHBOARD_PORT)") $(if $(CASE),--case "$(CASE)") $(if $(RESET),--reset)
 
 dashboard-offline:
 	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.demos.dashboard --offline
