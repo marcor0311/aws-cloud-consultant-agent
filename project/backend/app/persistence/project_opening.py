@@ -7,7 +7,7 @@ from app.core.architecture_delivery import ArchitectureProjectDelivery
 from app.integrations.board_documents import board_documents
 from app.integrations.opening_documents import delivery_manifest
 from app.preparation.deliveries import files_digest
-from app.project_opening.models import project_identity, slug
+from app.project_opening.models import PlanChanged, project_identity, slug
 
 
 class ProjectOpeningRepository:
@@ -181,7 +181,8 @@ class ProjectOpeningRepository:
         ):
             raise ValueError("El agente 2 todavía no recibió la entrega del agente 1.")
 
-    def reserve(self, request):
+    def reserve(self, request, expected=None):
+        """Reserve the number and queue position against the confirmed plan."""
         with self.lock("registry"):
             if (self.direction_decision(request.case_id) or {}).get(
                 "decision"
@@ -196,6 +197,13 @@ class ProjectOpeningRepository:
             counter_key = f"opening-number:{slug(request.company)}"
             counter = self.store.get(counter_key) or {"last": 0}
             number = counter["last"] + 1
+            if expected and (
+                expected["project_number"] != number
+                or expected["queue"] != queue["cases"]
+            ):
+                raise PlanChanged(
+                    "Cambiaron la numeración o la cola desde el resumen confirmado."
+                )
             identity = project_identity(request.company, number, request.project_name)
             if request.queue_position > len(queue["cases"]) + 1:
                 raise ValueError("La posición debe estar dentro de la cola actual.")

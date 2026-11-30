@@ -14,6 +14,10 @@ PREFIX = "AWS Cloud Consulting Project"
 TEMPLATE = "marcor0311/aws-cloud-consulting-project-template"
 
 
+class PlanChanged(ValueError):
+    """The confirmed opening plan no longer matches the persisted records."""
+
+
 def slug(text):
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     result = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
