@@ -600,6 +600,53 @@ class FinOpsService:
         self.store.put(key, "finops_engineering_github", record)
         return record
 
+    def catalog_estimate(self, case_id, revision):
+        return self.store.get(f"finops-catalog-estimate:{case_id}:{revision}") or {}
+
+    def estimate_with_catalog_rates(self, case_id, revision, package):
+        """Price the approved architecture with the catalog's AWS public rates."""
+        from app.finops.baseline_estimate import estimate
+
+        key = f"finops-catalog-estimate:{case_id}:{revision}"
+        current = self.store.get(key)
+        if current:
+            return current
+        record = {
+            "case_id": case_id,
+            "revision": revision,
+            "analysis": estimate(package),
+            "decision": None,
+        }
+        self.store.put(key, "finops_catalog_estimate", record)
+        self.store.event(
+            f"finops-catalog-estimate:{case_id}:{revision}",
+            case_id,
+            "finops.estimate_generated",
+            {"revision": revision, "subtotal": record["analysis"]["monthly_subtotal"]},
+        )
+        return record
+
+    def decide_catalog_estimate(self, case_id, revision, approve, analyst):
+        key = f"finops-catalog-estimate:{case_id}:{revision}"
+        record = self.store.get(key)
+        if not record:
+            raise ValueError("No hay una estimación de FinOps para esa revisión.")
+        if record.get("decision"):
+            return record
+        if approve and record["analysis"]["budget_result"] == "over_budget":
+            raise ValueError(
+                "La estimación excede el presupuesto: solo puede devolverse."
+            )
+        record["decision"] = {
+            "decision": "approved" if approve else "changes_requested",
+            "analyst": analyst,
+            "decided_at": self.store.clock(),
+            "case_id": case_id,
+            "architecture_revision": revision,
+        }
+        self.store.put(key, "finops_catalog_estimate", record)
+        return record
+
     def current_decision(self, case_id, revision):
         reference = (
             self.store.get(self._analysis_pointer(case_id, revision)) or {}
@@ -611,10 +658,16 @@ class FinOpsService:
             and item["architecture_revision"] == revision
             and item["evaluation_reference"] == reference
         ]
-        return max(decisions, key=lambda item: item["decided_at"], default=None)
+        latest = max(decisions, key=lambda item: item["decided_at"], default=None)
+        return latest or self.catalog_estimate(case_id, revision).get("decision")
 
     def documents(self, case_id, revision):
         """Every deliverable of a revision as {published name: bytes}."""
+        catalog = self.catalog_estimate(case_id, revision)
+        if catalog:
+            from app.finops.baseline_estimate import documents
+
+            return documents(catalog["analysis"], revision)
         files = {}
         plan = self.store.get(f"finops-calculator-plan-v2:{case_id}:{revision}")
         if plan:

@@ -129,6 +129,11 @@ def create_server(service):
         )
 
     @server.tool()
+    def observar_issue_finops(expediente_id: str) -> dict:
+        """Snapshot exacto del issue de FinOps en GitHub para validar_issue_finops."""
+        return call(service.finops_issue_snapshot, expediente_id)
+
+    @server.tool()
     def consultar_entrega_finops(expediente_id: str) -> dict:
         """Estado del handoff de GitHub hacia FinOps de la revisión actual."""
         return call(service.finops_github_handoff, expediente_id)

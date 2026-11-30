@@ -216,6 +216,29 @@ def create_server(service):
         return call(service.register_engineering_issue, expediente_id, revision, recibo)
 
     @server.tool()
+    def estimar_costos_catalogo(
+        expediente_id: str, revision: int, arquitectura: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Estima el costo mensual con las tarifas públicas de AWS del catálogo."""
+        return call(
+            service.estimate_with_catalog_rates, expediente_id, revision, arquitectura
+        )
+
+    @server.tool()
+    def consultar_estimacion_catalogo(expediente_id: str, revision: int) -> dict:
+        """Estimación con tarifas del catálogo y su decisión, si existen."""
+        return call(service.catalog_estimate, expediente_id, revision)
+
+    @server.tool()
+    def decidir_estimacion_catalogo(
+        expediente_id: str, revision: int, aprobar: bool, analista: str
+    ) -> dict[str, Any]:
+        """Registra la decisión del FinOps Analyst sobre la estimación."""
+        return call(
+            service.decide_catalog_estimate, expediente_id, revision, aprobar, analista
+        )
+
+    @server.tool()
     def entregar_a_ingenieria(
         expediente_id: str,
         revision: int,

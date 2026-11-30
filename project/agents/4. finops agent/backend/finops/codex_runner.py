@@ -199,7 +199,9 @@ class CodexFinOps:
                         "multi_agent_v2",
                         *servers,
                         "-s",
-                        "workspace-write",
+                        # Playwright (AWS Pricing Calculator) and gh need the browser
+                        # and network the workspace sandbox blocks.
+                        os.getenv("FINOPS_CODEX_SANDBOX") or "danger-full-access",
                         "-C",
                         str(folder),
                         "-o",

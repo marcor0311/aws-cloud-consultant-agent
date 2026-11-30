@@ -320,6 +320,86 @@ class ArchitectureService:
                 self.store.put(record_key, "architecture_publication", result)
         return result
 
+    @staticmethod
+    def _observe_finops_issue(repository, number):
+        """Label the FinOps issue and read it back exactly as GitHub stores it."""
+        import subprocess
+
+        subprocess.run(
+            ["gh", "label", "create", "finops", "-R", repository, "--color", "1f883d"],
+            capture_output=True,
+            check=False,
+        )
+        subprocess.run(
+            [
+                "gh",
+                "issue",
+                "edit",
+                str(number),
+                "-R",
+                repository,
+                "--add-label",
+                "finops",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        issue = json.loads(
+            subprocess.run(
+                [
+                    "gh",
+                    "issue",
+                    "view",
+                    str(number),
+                    "-R",
+                    repository,
+                    "--json",
+                    "title,body,labels,assignees,url",
+                ],
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout
+        )
+        return {
+            "title": issue["title"],
+            "body": issue["body"],
+            "body_sha256": hashlib.sha256(issue["body"].encode()).hexdigest(),
+            "labels": [item["name"] for item in issue["labels"]],
+            "assignees": [item["login"] for item in issue["assignees"]],
+            "url": issue["url"],
+        }
+
+    def finops_issue_snapshot(self, case_id):
+        """The exact FinOps issue snapshot FinOps validates, observed from GitHub."""
+        from datetime import UTC, datetime
+
+        state = self.get(case_id)["state"]
+        revision = state["revision"]
+        record = self.finops_github_handoff(case_id)
+        approval = self.store.get(f"architecture-github-approval:{case_id}:{revision}")
+        if record.get("status") != "delivered" or not approval:
+            raise ValueError("Primero se entrega la arquitectura a FinOps en GitHub.")
+        repository_url = approval["pull_request_url"].rsplit("/pull/", 1)[0]
+        repository = repository_url.removeprefix("https://github.com/")
+        issue = self._observe_finops_issue(repository, record["finops_issue"]["number"])
+        return {
+            "repository_url": repository_url,
+            "issue_url": f"{repository_url}/issues/{record['finops_issue']['number']}",
+            "issue_number": record["finops_issue"]["number"],
+            "title": issue["title"],
+            "body": issue["body"],
+            "body_sha256": issue["body_sha256"],
+            "labels": issue["labels"],
+            "assignees": issue["assignees"],
+            "observed_at": datetime.now(UTC).isoformat(),
+            "architecture_revision": revision,
+            "architecture_sha256": state["artifact_sha256"],
+            "architecture_issue_url": state["package"]["source_issue"],
+            "architecture_pull_request_url": approval["pull_request_url"],
+            "architecture_merge_commit_sha": approval["merge_commit_sha"],
+        }
+
     def finops_github_handoff(self, case_id):
         state = self.get(case_id)["state"]
         key = f"architecture-finops-github:{case_id}:{state['revision']}"
@@ -347,6 +427,7 @@ class ArchitectureService:
             revision = state["revision"]
             pr = record["pull_request"]
             issue = record["finops_issue"]
+            observed = self._observe_finops_issue(repository, issue["number"])
             # Same records the Codex/GitHub MCP path leaves, so FinOps can receive it.
             for record_key, kind, payload in (
                 (
@@ -367,12 +448,27 @@ class ArchitectureService:
                     {
                         "issue_url": issue["url"],
                         "issue_number": issue["number"],
-                        "assignees": [assignee] if assignee else [],
+                        "body_sha256": observed["body_sha256"],
+                        "assignees": observed["assignees"],
                     },
                 ),
             ):
-                if not self.store.get(record_key):
-                    self.store.put(record_key, kind, payload)
+                self.store.put(record_key, kind, payload)
+            repository_url = f"https://github.com/{repository}"
+            self.store.put(
+                f"architecture-finops-issue-draft:{case_id}:{revision}",
+                "architecture_finops_issue_draft",
+                {
+                    "contract_version": "1.0",
+                    "plan_sha256": "0" * 64,
+                    "repository_url": repository_url,
+                    "title": observed["title"],
+                    "body": observed["body"],
+                    "body_sha256": observed["body_sha256"],
+                    "labels": ["finops"],
+                    "assignees": observed["assignees"],
+                },
+            )
             self._sync(case_id)
         return record
 

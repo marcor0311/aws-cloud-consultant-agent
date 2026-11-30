@@ -22,6 +22,7 @@ def test_dedicated_mcp_has_only_architecture_tools(tmp_path):
             "completar_consumo_arquitectura",
             "entregar_a_finops",
             "consultar_entrega_finops",
+            "observar_issue_finops",
             "preparar_publicacion_github",
             "registrar_pull_request_github",
             "registrar_aprobacion_pr_github",

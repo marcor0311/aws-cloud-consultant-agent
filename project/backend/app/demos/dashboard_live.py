@@ -1161,16 +1161,40 @@ class LiveDashboardFlow(DashboardFlow):
                     or (record.get("issue") or {}).get("assignee")
                     or "",
                 )
-            # FinOps (Codex) starts only when it can really receive the handoff.
-            self.call(
+            # FinOps (Codex) starts only when it can really receive the handoff:
+            # receiving it and validating the issue are deterministic, done here.
+            revision = self.call(
+                self.architecture, "consultar_arquitectura", expediente_id=case_id
+            )["state"]["revision"]
+            handoff = self.call(
                 self.architecture,
                 "obtener_handoff_finops",
                 expediente_id=case_id,
-                revision=done.get("revision")
-                or self.call(
-                    self.architecture, "consultar_arquitectura", expediente_id=case_id
-                )["state"]["revision"],
+                revision=revision,
             )
+            done_intakes = self.__dict__.setdefault("finops_intakes", set())
+            if self._finops_with_codex() and (case_id, revision) not in done_intakes:
+                try:
+                    self.call(
+                        self.finops,
+                        "recibir_handoff_arquitectura",
+                        expediente_id=case_id,
+                        handoff=handoff,
+                    )
+                except Exception as error:
+                    if "ya" not in str(error).lower():
+                        raise
+                snapshot = self.call(
+                    self.architecture, "observar_issue_finops", expediente_id=case_id
+                )
+                self.call(
+                    self.finops,
+                    "validar_issue_finops",
+                    expediente_id=case_id,
+                    revision=revision,
+                    issue=snapshot,
+                )
+                done_intakes.add((case_id, revision))
             self.finops_handoff = done
             return done.get("status") == "delivered"
         except Exception as error:
@@ -1224,6 +1248,86 @@ class LiveDashboardFlow(DashboardFlow):
         except Exception as error:
             return {"error": f"No se pudo entregar a Ingeniería en GitHub: {error}"}
 
+    @staticmethod
+    def _finops_with_codex():
+        return os.getenv("FINOPS_ESTIMATOR", "catalog") == "codex"
+
+    def _finops_catalog_view(self, case_id, record, revision):
+        """Agent 4 prices the design with the catalog's AWS public rates."""
+        handoff = self.call(
+            self.architecture,
+            "obtener_handoff_finops",
+            expediente_id=case_id,
+            revision=revision,
+        )
+        estimate = self.call(
+            self.finops,
+            "estimar_costos_catalogo",
+            expediente_id=case_id,
+            revision=revision,
+            arquitectura=handoff["architecture"],
+        )
+        analysis, decided = estimate["analysis"], estimate.get("decision")
+        names = sorted(self.finops_costs.documents(case_id, revision))
+        groups = [
+            {
+                "id": "estimate",
+                "title": "Estimación de costos",
+                "files": ["cost-estimate.md"],
+            },
+            {
+                "id": "lines",
+                "title": "Detalle por recurso",
+                "files": ["cost-lines.csv", "cost-analysis.json"],
+            },
+            {
+                "id": "excel",
+                "title": "Excel de costos",
+                "files": ["cost-estimate.xlsx"],
+            },
+        ]
+        result = analysis["budget_result"]
+        if decided:
+            detail = (
+                "Estimación aprobada por FinOps."
+                if decided["decision"] == "approved"
+                else "FinOps devolvió la estimación a Arquitectura."
+            )
+        else:
+            detail = (
+                f"Estimado mensual USD {analysis['monthly_subtotal']} con tarifas "
+                f"públicas de AWS ({analysis['region']}). Lista para la decisión de FinOps."
+            )
+        return {
+            "finops": {
+                "status": detail,
+                "running": False,
+                "failed": False,
+                "can_retry": False,
+                "case_id": case_id,
+                "revision": revision,
+                "document_names": names,
+                "deliverables": self._deliverables(groups, names, False),
+                "budget": {
+                    "currency": analysis["currency"],
+                    "monthly": analysis["monthly_subtotal"],
+                    "monthly_budget": analysis["monthly_budget"],
+                    "result": result,
+                    "status": "ready_for_decision",
+                    "coverage": analysis["coverage_percent"],
+                    "pending": analysis["pending_resources"],
+                },
+                "decision": None
+                if decided
+                else {
+                    "revision": revision,
+                    "analyst": self._finops_analyst(record),
+                    "can_approve": result in ("within_budget", "near_limit"),
+                },
+                "decided": decided and decided["decision"],
+            }
+        }
+
     def _finops_view(self, case_id, record):
         """Once Architecture approves, Agent 4 estimates on its own; FinOps decides."""
         try:
@@ -1239,6 +1343,10 @@ class LiveDashboardFlow(DashboardFlow):
             case_id, record
         ):
             return {}
+        if not self._finops_with_codex():
+            if design.get("status") != "ready_for_finops":
+                return {}
+            return self._finops_catalog_view(case_id, record, design["revision"])
         revision = design["revision"]
         if not run or (run["revision"] != revision and run["status"] != "running"):
             run = self.finops_agent.start(
@@ -1617,6 +1725,16 @@ class LiveDashboardFlow(DashboardFlow):
         decision = (snapshot.get("finops") or {}).get("decision")
         if not decision:
             raise ValueError("La estimación todavía no está lista para decidir.")
+        if not self._finops_with_codex():
+            self.call(
+                self.finops,
+                "decidir_estimacion_catalogo",
+                expediente_id=snapshot["case_id"],
+                revision=decision["revision"],
+                aprobar=approve,
+                analista=decision["analyst"],
+            )
+            return self.snapshot()
         self.call(
             self.finops,
             "registrar_decision_analista",

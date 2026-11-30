@@ -278,7 +278,8 @@ function showOpening(state) {
     ? "Infraestructura con Terraform" : fin
     ? "Estimación de costos AWS" : arch
     ? "Diseño de arquitectura AWS" : step ? "Reunión de junta directiva" : "Chat del expediente";
-  renderArchitecture(arch);
+  // Each stage shows only its own deliverables: later agents hide Architecture's.
+  renderArchitecture(fin || eng || rep ? null : arch);
   renderFinOps(fin);
   renderEngineering(eng);
   renderReport(rep);
