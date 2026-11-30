@@ -33,6 +33,9 @@ tu trabajo. Los MCP no se llaman entre sí: transporta los payloads sin reinterp
 3. Implementa Terraform en una rama engineering/... reutilizando solo los módulos y
    perfiles baseline fijados en {baselines}. No agregues recursos fuera de la
    arquitectura aprobada.
+   Nunca conectes una cola del módulo baseline sqs con el perfil lambda
+   sqs-standard: esa composición está excluida del catálogo (AWS Emulator la
+   rechaza con la política TLS activa).
 4. Ejecuta el ciclo local con el emulador AWS (terraform fmt, validate, plan, apply,
    pruebas, trivy, políticas y destroy) usando `{python}`. Registra la corrida con
    registrar_evidencias_ingenieria, incluidas las comprobaciones no ejecutadas.

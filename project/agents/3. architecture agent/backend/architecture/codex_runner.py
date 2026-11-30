@@ -53,6 +53,10 @@ Pasos:
    ejemplo el ARN de WAF o el bucket de logs que pide cloudfront) no excluye el
    componente: inclúyelo en la topología y el diagrama, y registra esa dependencia
    como pendiente en open_questions y riesgos.
+   Nunca conectes directamente una cola del módulo baseline sqs con el perfil
+   lambda sqs-standard: esa composición está excluida del catálogo porque AWS
+   Emulator la rechaza con la política TLS activa. Si un flujo necesita cola y
+   función, intégralas por otra vía soportada (por ejemplo Step Functions).
    Regiones: diseña solo en las supported_regions de {context_path}, que son las
    validadas en la línea base. No propongas réplicas, llaves, tablas ni diarios en
    otras regiones, ni las nombres en títulos o configuración. Si los insumos piden
