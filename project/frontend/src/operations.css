@@ -629,3 +629,11 @@ dd { margin: 0; }
 .closed-check svg { width: 1.8rem; fill: none; stroke: #fff; stroke-width: 2.6;
   stroke-linecap: round; stroke-linejoin: round; }
 @keyframes closed-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* GitHub links (issues, PRs): a quiet pill instead of a raw underlined link. */
+.issue-link { display: inline-flex; align-items: center; gap: .4rem; margin-top: .6rem;
+  padding: .45rem .95rem; border-radius: 999px; background: #24292f; color: #fff !important;
+  font-size: .88rem; font-weight: 600; text-decoration: none; transition: background .15s; }
+.issue-link:hover { background: #32383f; }
+.issue-link svg { width: 1rem; height: 1rem; fill: currentColor; }
+#rehearsal-opening-result-detail { display: grid; justify-items: center; gap: .2rem; }

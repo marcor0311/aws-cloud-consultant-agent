@@ -27,7 +27,7 @@ def duration(seconds):
 
 def timing_chart(stages, width=174 * mm):
     """One bar per agent: process time (work) and the rest of its lead time (wait)."""
-    label_w, value_w, row_h, bar_h = 46 * mm, 26 * mm, 9 * mm, 4.2 * mm
+    label_w, value_w, row_h, bar_h = 58 * mm, 22 * mm, 11 * mm, 4.2 * mm
     bar_w = width - label_w - value_w
     longest = max((s["lead"] or 0 for s in stages), default=0) or 1
     height = row_h * len(stages) + 9 * mm
@@ -35,8 +35,14 @@ def timing_chart(stages, width=174 * mm):
     for index, stage in enumerate(stages):
         y = height - (index + 1) * row_h
         drawing.add(
-            String(0, y + 1.2 * mm, stage["label"], fontSize=9.5, fillColor=INK)
+            String(0, y + 2.2 * mm, stage["label"], fontSize=9.5, fillColor=INK)
         )
+        if stage.get("mode"):
+            drawing.add(
+                String(
+                    0, y - 1.4 * mm, stage["mode"], fontSize=7, fillColor=colors.grey
+                )
+            )
         lead, work = stage["lead"] or 0, min(stage["process"] or 0, stage["lead"] or 0)
         drawing.add(
             Rect(
@@ -128,8 +134,9 @@ def render(summary):
             "lo entrega a la siguiente etapa, incluidas las esperas."
         ),
         text(
-            "Process time: tiempo en que el agente o la persona responsable trabajó "
-            "activamente en el expediente dentro de su etapa."
+            "Process time: tiempo en que el agente estuvo ejecutándose realmente sobre "
+            "el expediente. Las aprobaciones y respuestas humanas no suman process "
+            "time: quedan dentro del lead time como espera."
         ),
     ]
     doc.build(story)

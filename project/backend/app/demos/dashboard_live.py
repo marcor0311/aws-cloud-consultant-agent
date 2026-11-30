@@ -835,14 +835,42 @@ class LiveDashboardFlow(DashboardFlow):
         if self.activity:
             self.activity(title, status, detail)
 
+    READ_ONLY_TOOLS = ("consultar_", "obtener_", "observar_")
+
+    def _work_phase(self, client, tool):
+        """Stage whose process time an agent operation counts toward, if any."""
+        if tool.startswith(self.READ_ONLY_TOOLS):
+            return None
+        phases = {
+            id(getattr(self, "opening", None)): ("stage-2", "opening-agent"),
+            id(getattr(self, "architecture", None)): ("stage-3", "architecture-agent"),
+            id(getattr(self, "finops", None)): ("stage-4", "finops-agent"),
+        }
+        return phases.get(id(client))
+
     def call(self, client, tool, **arguments):
         title = f"MCP: {tool}"
         self.trace(title, "running", "Herramientas de agenda")
+        # Process time: only the time an agent operation actually runs.
+        phase = self._work_phase(client, tool)
+        case_id = arguments.get("expediente_id") or (phase and self._case_id())
+        session = None
+        if phase and case_id:
+            try:
+                session = self.store.start_work(case_id, phase[0], phase[1], "agent")
+            except Exception:
+                session = None
         try:
             result = super().call(client, tool, **arguments)
         except Exception:
             self.trace(title, "failed", "La herramienta no completó la operación.")
             raise
+        finally:
+            if session:
+                try:
+                    self.store.stop_work(session, phase[1])
+                except Exception:
+                    pass
         if result.get("estado") == "calendario_requiere_autorizacion":
             self.trace(title, "failed", "Google Calendar requiere autorización.")
         else:
@@ -1407,6 +1435,8 @@ class LiveDashboardFlow(DashboardFlow):
         if decided == "approved":
             view["report"] = self._fast_report(case_id, record, revision, run)
             view["process_stage"] = 6
+            if self.store.get(f"report-closed:{case_id}"):
+                view["process_status"] = "completed"
         return view
 
     def _closing_summary(self, case_id, revision):
@@ -1466,8 +1496,16 @@ class LiveDashboardFlow(DashboardFlow):
                 "engineering": "Agente 5: Ingeniería",
             }
             measured = case_metrics(self.store.metrics(case_id), self.store.clock())
+            modes = {
+                "discovery": "Agente con humanos: cliente y Engagement Manager",
+                "prioritization": "Agente con aprobación de la junta directiva",
+                "architecture": "Agente autónomo con aprobación del arquitecto",
+                "finops": "Agente autónomo con aprobación de FinOps",
+                "engineering": "Agente autónomo con aprobación del arquitecto",
+            }
             timings = [
                 {
+                    "mode": modes[item["phase"]],
                     "label": labels[item["phase"]],
                     "lead": item["lead_time_seconds"],
                     "process": item["process_time_seconds"],
@@ -1522,17 +1560,25 @@ class LiveDashboardFlow(DashboardFlow):
                 }
             )
             self.store.stop_work(session, "report-agent")
-            self.store.complete_phase(case_id, "stage-6")
             import base64
 
-            self.store.put(key, "report_fast", {"pdf": base64.b64encode(pdf).decode()})
+            self.store.put(
+                key,
+                "report_fast",
+                {"case_id": case_id, "pdf": base64.b64encode(pdf).decode()},
+            )
+        closed = self.store.get(f"report-closed:{case_id}")
         return {
-            "status": "Informe ejecutivo listo en PDF.",
+            "status": "Proyecto cerrado e issue del informe cerrado en GitHub."
+            if closed
+            else "Informe ejecutivo listo en PDF. Apruébalo para cerrar el proyecto.",
             "case_id": case_id,
             "revision": 1,
             "running": False,
             "failed": False,
-            "closed": {"summary": self._closing_summary(case_id, revision)},
+            "closed": {"summary": self._closing_summary(case_id, revision)}
+            if closed
+            else None,
             "document_names": ["informe-ejecutivo.pdf"],
             "deliverables": self._deliverables(
                 [
@@ -1545,7 +1591,13 @@ class LiveDashboardFlow(DashboardFlow):
                 ["informe-ejecutivo.pdf"],
                 False,
             ),
-            "decision": None,
+            "decision": None
+            if closed
+            else {
+                "revision": 1,
+                "manager": os.getenv("WORKFLOW_MANAGER_ID") or "engagement-manager",
+                "can_approve": True,
+            },
         }
 
     def _finops_view(self, case_id, record):
@@ -1914,8 +1966,75 @@ class LiveDashboardFlow(DashboardFlow):
         return case_id, intake["intake_id"]
 
     def report_decision(self, approve):
+        if self._engineering_fast():
+            return self._close_project(approve)
         case_id, intake_id = self._report_intake()
         self.closure.decide(case_id, intake_id, approve)
+        return self.snapshot()
+
+    def _close_project(self, approve):
+        """Approving the report closes its GitHub issue and the whole project."""
+        import subprocess
+
+        case_id = self._case_id()
+        if not approve:
+            raise ValueError(
+                "Indica los ajustes del informe en el issue antes de cerrarlo."
+            )
+        if self.store.get(f"report-closed:{case_id}"):
+            return self.snapshot()
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        repository = record["repository"]["full_name"]
+        runs = [
+            item
+            for item in self.store.list("engineering_fast")
+            if item.get("case_id") == case_id and item.get("github")
+        ]
+        issue = runs[-1]["github"]["next_issue"] if runs else None
+        if issue:
+            state = subprocess.run(
+                [
+                    "gh",
+                    "issue",
+                    "view",
+                    str(issue["number"]),
+                    "-R",
+                    repository,
+                    "--json",
+                    "state",
+                    "-q",
+                    ".state",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            if state != "CLOSED":
+                closed = subprocess.run(
+                    [
+                        "gh",
+                        "issue",
+                        "close",
+                        str(issue["number"]),
+                        "-R",
+                        repository,
+                        "--comment",
+                        "Informe ejecutivo aprobado. Proyecto cerrado.",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if closed.returncode != 0:
+                    raise ValueError(
+                        f"No se pudo cerrar el issue del informe: {closed.stderr.strip()}"
+                    )
+        self.store.complete_phase(case_id, "stage-6")
+        self.store.put(
+            f"report-closed:{case_id}",
+            "report_closed",
+            {"case_id": case_id, "issue": issue, "closed_at": self.store.clock()},
+        )
         return self.snapshot()
 
     def report_presentation(self, day, audience):

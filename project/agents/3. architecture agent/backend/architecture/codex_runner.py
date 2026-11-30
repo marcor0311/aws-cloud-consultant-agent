@@ -387,6 +387,12 @@ class CodexArchitect:
                 previous=previous,
                 persist_call=persist_call,
             )
+            # Process time of stage 3: the Codex run itself.
+            session = None
+            if hasattr(self.store, "start_work"):
+                session = self.store.start_work(
+                    case_id, "stage-3", "architecture-agent", "agent"
+                )
             with log.open("w") as output:
                 result = subprocess.run(
                     [
@@ -424,6 +430,8 @@ class CodexArchitect:
                     stdin=subprocess.DEVNULL,
                     env={**os.environ, "CODEX_HOME": str(self._codex_home())},
                 )
+            if session:
+                self.store.stop_work(session, "architecture-agent")
             status = "done" if result.returncode == 0 else "failed"
             error = (
                 None
