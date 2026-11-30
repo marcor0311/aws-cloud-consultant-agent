@@ -172,7 +172,7 @@ class LiveDashboardFlow(DashboardFlow):
         self.trace(
             title,
             "done",
-            f"Hora identificada: {proposal.time} (Costa Rica)"
+            f"Día «{proposal.day}», hora «{proposal.time}»"
             if proposal.day and proposal.time
             else "La propuesta requiere más información.",
         )
@@ -181,6 +181,7 @@ class LiveDashboardFlow(DashboardFlow):
                 "stage": "slot",
                 "slot": "",
                 "proposed_day": proposal.day,
+                "pending_time": None,
                 "reply": "¿A qué hora?"
                 if proposal.day
                 else "Indica un día y una hora para consultar la disponibilidad.",
@@ -189,6 +190,14 @@ class LiveDashboardFlow(DashboardFlow):
             **self.consult_slot(proposal.day, proposal.time),
             "proposed_day": proposal.day,
         }
+
+    def slot(self, state, runtime):
+        text = runtime.context["text"]
+        pending, day = state.get("pending_time"), state.get("proposed_day")
+        if pending and day and not any(char.isdigit() for char in text):
+            # Answer to the MCP question (morning or evening): add it to the hour.
+            return {**self.consult_slot(day, f"{pending} {text}"), "proposed_day": day}
+        return super().slot(state, runtime)
 
     def confirm_slot(self, state, runtime):
         text = runtime.context["text"]

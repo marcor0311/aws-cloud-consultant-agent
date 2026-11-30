@@ -236,11 +236,31 @@ def _parse_requested_date(value: str, now: datetime) -> date:
     return parsed.astimezone(TIME_ZONE).date()
 
 
+class AmbiguousTimeError(ValueError):
+    """The hour has no morning/afternoon marker; the person must clarify it."""
+
+
+def _policy_problem(start: datetime, now: datetime) -> str | None:
+    """Why a requested start breaks the booking policy, without asking Google."""
+    if _is_within_policy(start, now):
+        return None
+    local = start.astimezone(TIME_ZONE)
+    if not now <= local <= now + BOOKING_HORIZON:
+        return "Esa hora ya pasó o está fuera de las próximas dos semanas."
+    if local.weekday() >= 5:
+        return "Las reuniones son de lunes a viernes."
+    return (
+        "Las reuniones de treinta minutos inician en punto o y media, "
+        "de ocho a once y media de la mañana y de una a cuatro y media de la tarde."
+    )
+
+
 def _parse_requested_time(value: str) -> time:
     phrase = " ".join(value.strip().split())
+    is_noon = bool(re.search(r"medio\s*d[ií]a", phrase, flags=re.I))
     # Noon is a valid answer even though lunch policy will reject it later.
     phrase = re.sub(
-        r"\b(a\s+)?(las\s+)?(doce\s+|12\s+)?(el\s+|del\s+)?medio\s*d[ií]a\b",
+        r"\b(al\s+|a\s+)?(las\s+)?(doce\s+|12\s+)?(el\s+|del\s+)?medio\s*d[ií]a\b",
         " 12 ",
         phrase,
         flags=re.I,
@@ -277,7 +297,16 @@ def _parse_requested_time(value: str) -> time:
         hour += 12
     elif is_am and not is_pm and hour == 12:
         hour = 0
-    elif not is_pm and not is_am and 1 <= hour <= 7:
-        # In the stated 08:00-17:00 work window, these hours mean afternoon.
-        hour += 12
+    elif (
+        not (is_pm or is_am or is_noon)
+        and 1 <= hour <= 12
+        and not match.group(1).startswith("0")
+    ):
+        # "a las 7" may be morning or evening: ask instead of guessing.
+        spoken = f"{hour}:{minute:02d}".removesuffix(":00")
+        if hour == 12:
+            options = "del mediodía o de la medianoche"
+        else:
+            options = "de la mañana o de la " + ("tarde" if hour <= 6 else "noche")
+        raise AmbiguousTimeError(f"¿Las {spoken} {options}?")
     return time(hour, minute)

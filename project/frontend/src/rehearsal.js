@@ -41,6 +41,22 @@ const APPROVAL_LABELS = {
   script: "Aprobar guion y entregar",
   confirm_creation: "Confirmar apertura",
 };
+// Visible checkpoints of each agent so the audience can follow the demo.
+const STEPS = {
+  agent1: [
+    ["Cliente", ["identify", "confirm_client"]],
+    ["Verificación", ["verify"]],
+    ["Horario", ["slot", "confirm_slot"]],
+    ["Reunión", ["meeting"]],
+    ["Revisión", ["review", "script"]],
+  ],
+  agent2: [
+    ["Junta", ["board"]],
+    ["Apertura", ["direction", "confirm_creation"]],
+    ["Arquitectura", []],
+  ],
+};
+const started = new Map();
 let currentState;
 let lastReply = "";
 let waiting = false;
@@ -139,7 +155,22 @@ function showBoard(state) {
   byId("votes").replaceChildren(...rows);
 }
 
+function showSteps(state) {
+  const second = ["board", "direction"].includes(state.stage) || state.outcome;
+  const steps = STEPS[second ? "agent2" : "agent1"];
+  let current = steps.findIndex(([, stages]) => stages.includes(state.stage));
+  if (state.receipt || state.stage === "completed") current = steps.length;
+  if (current < 0 && second && state.confirmation) current = 1;
+  byId("steps").replaceChildren(...steps.map(([label], index) => {
+    const step = element("li", label);
+    step.dataset.state = index < current ? "done" : index === current ? "current" : "pending";
+    if (index === current) step.setAttribute("aria-current", "step");
+    return step;
+  }));
+}
+
 function showStatus(state, animate = false) {
+  showSteps(state);
   const previous = currentState;
   currentState = state;
   renderMap(state, {animate});
@@ -276,10 +307,13 @@ function showActivity({title, status, detail}) {
     ? latest : element("li");
   row.dataset.title = title;
   row.dataset.status = status;
+  if (status === "running") started.set(title, performance.now());
+  const elapsed = status !== "running" && started.has(title)
+    ? ` en ${((performance.now() - started.get(title)) / 1000).toFixed(1)} s` : "";
   const heading = element("div", "", "activity-heading");
   heading.append(
     element("strong", title),
-    element("span", {running: "En curso", done: "Completado", failed: "Error"}[status]),
+    element("span", {running: "En curso…", done: `Completado${elapsed}`, failed: `Error${elapsed}`}[status]),
   );
   row.replaceChildren(heading, element("small", detail));
   if (row !== latest) list.append(row);
