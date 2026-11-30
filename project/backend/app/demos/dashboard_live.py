@@ -1,5 +1,6 @@
 """Local operator dashboard over the real scheduling and document workflow."""
 
+import re
 from uuid import uuid4
 
 from app.demos.dashboard_flow import DashboardFlow, connect_calendar, yes
@@ -174,13 +175,24 @@ class LiveDashboardFlow(DashboardFlow):
             "done",
             f"Hora identificada: {proposal.time} (Costa Rica)"
             if proposal.day and proposal.time
+            else "Falta confirmar mañana o tarde."
+            if proposal.ambiguous_hour
             else "La propuesta requiere más información.",
         )
+        if proposal.ambiguous_hour:
+            return {
+                "stage": "slot",
+                "slot": "",
+                "proposed_day": proposal.day,
+                "proposed_hour": proposal.ambiguous_hour,
+                "reply": f"¿A las {proposal.ambiguous_hour.removesuffix(':00')} de la mañana o de la tarde?",
+            }
         if not proposal.day or not proposal.time:
             return {
                 "stage": "slot",
                 "slot": "",
                 "proposed_day": proposal.day,
+                "proposed_hour": None,
                 "reply": "¿A qué hora?"
                 if proposal.day
                 else "Indica un día y una hora para consultar la disponibilidad.",
@@ -188,7 +200,24 @@ class LiveDashboardFlow(DashboardFlow):
         return {
             **self.consult_slot(proposal.day, proposal.time),
             "proposed_day": proposal.day,
+            "proposed_hour": None,
         }
+
+    def slot(self, state, runtime):
+        text = runtime.context["text"].casefold()
+        hour, day = state.get("proposed_hour"), state.get("proposed_day")
+        morning = "mañana" in text or re.search(r"\ba\.?\s*m\b", text)
+        afternoon = re.search(r"tarde|noche|\bp\.?\s*m\b", text)
+        if hour and day and bool(morning) != bool(afternoon):
+            # Answer to "¿de la mañana o de la tarde?": no need to ask the model.
+            hours, minutes = hour.split(":")
+            clock = int(hours) % 12 + (12 if afternoon else 0)
+            return {
+                **self.consult_slot(day, f"{clock:02d}:{minutes}"),
+                "proposed_day": day,
+                "proposed_hour": None,
+            }
+        return super().slot(state, runtime)
 
     def confirm_slot(self, state, runtime):
         text = runtime.context["text"]

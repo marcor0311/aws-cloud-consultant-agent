@@ -79,6 +79,7 @@ class ChatState(TypedDict, total=False):
     slot: str
     meet_url: str
     proposed_day: str | None
+    proposed_hour: str | None
     started: float
     case_id: str
     opening_session: str

@@ -1,6 +1,7 @@
 """Interpret a proposed appointment with a local Ollama model."""
 
 import re
+from dataclasses import dataclass
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,6 +19,21 @@ HOUR_HINT = re.compile(
     r"mediod[ií]a|medianoche)\b",
     re.IGNORECASE,
 )
+
+
+# Without one of these the hour may be morning or afternoon: ask, never guess.
+PERIOD = re.compile(
+    r"\d\s*[ap]\.?\s*m\b|\b[ap]\.?\s*m\.?(?!\w)|\b(de|en|por) la (mañana|tarde|noche)\b|"
+    r"\btarde\b|\bnoche\b|mediod[ií]a|medianoche|\b(1[3-9]|2[0-3])(:\d{2})?\s*(h|horas)?\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class Proposal:
+    day: str | None
+    time: str | None
+    ambiguous_hour: str | None = None  # 12-hour "H:MM" pending morning/afternoon
 
 
 class LocalScheduleInterpreter:
@@ -58,8 +74,7 @@ class LocalScheduleInterpreter:
                                 "Conserva la fecha literal, incluso 'mañana', 'lunes que viene' o "
                                 "'30 de noviembre'. No calcules la fecha. "
                                 "Devuelve la hora en HH:MM de 24 horas, sin redondear. "
-                                "En horario laboral 'a las 2' significa 14:00. "
-                                "'Mediodía' significa 12:00. "
+                                                                "'Mediodía' significa 12:00. "
                                 "Si falta la hora, devuelve time=null. Si falta el día, "
                                 "usa el día previo indicado solo si el mensaje aporta una hora. "
                                 "Ante varias alternativas, deja en null el campo ambiguo. "
@@ -84,11 +99,11 @@ class LocalScheduleInterpreter:
             ) from error
         if proposal.time and not HOUR_HINT.search(text):
             proposal.time = None
-        if proposal.time and int(proposal.time[:2]) < 7:
-            # Office hours: "a las 4" or "a la 1 y media" mean the afternoon.
-            proposal.time = f"{int(proposal.time[:2]) + 12:02d}{proposal.time[2:]}"
         if proposal.time and not re.fullmatch(r"\d{2}:(00|30)", proposal.time):
             raise ValueError(
                 "Las citas empiezan en punto o a la media hora. Propón una hora con minutos 00 o 30."
             )
-        return proposal
+        if proposal.time and not PERIOD.search(text):
+            hour = int(proposal.time[:2]) % 12 or 12
+            return Proposal(proposal.day, None, f"{hour}:{proposal.time[3:]}")
+        return Proposal(proposal.day, proposal.time)
