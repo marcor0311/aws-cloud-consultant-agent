@@ -262,6 +262,88 @@ class ArchitecturePackage(Contract):
         requirement_ids = {item.requirement_id for item in self.requirements}
         return self.economic_contract.blocking_reasons(requirement_ids)
 
+    def _plan_markdown(self) -> str:
+        lines = [
+            f"# Plan de arquitectura — {self.project_id}",
+            "",
+            f"- Región: `{self.region}`",
+            f"- Ambiente: `{self.environment}`",
+            f"- Issue: {self.source_issue}",
+            "",
+            "## Recursos y dimensionamiento",
+            "",
+        ]
+        for item in self.resources:
+            depends = ", ".join(item.dependencies) or "ninguna"
+            lines.append(
+                f"- **{item.resource_id}** ({item.aws_service}): {item.purpose} "
+                f"Dependencias: {depends}. Supuestos: {'; '.join(item.sizing_assumptions)}."
+            )
+        lines += ["", "## Módulos baseline seleccionados", ""]
+        if self.baselines:
+            lines += [
+                "| Módulo | Versión | Perfil | Commit | Aprobación |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            lines += [
+                f"| {item.module_id} | {item.candidate_version} | {item.profile} "
+                f"| `{item.commit[:12]}` | {item.approval_status} |"
+                for item in sorted(self.baselines, key=lambda b: b.module_id)
+            ]
+        else:
+            lines.append("- Ninguno seleccionado.")
+        lines += ["", "## Módulos faltantes en el catálogo", ""]
+        lines += [f"- {item}" for item in sorted(self.missing_baselines)] or [
+            "- Ninguno."
+        ]
+        lines += ["", "## Riesgos", ""] + [f"- {risk}" for risk in self.risks]
+        lines += ["", "## Preguntas abiertas", ""]
+        lines += [f"- {q}" for q in self.open_questions] or ["- Ninguna."]
+        return "\n".join(lines) + "\n"
+
+    def _cost_estimate_markdown(self) -> str:
+        lines = [f"# Estimación inicial de costos — {self.project_id}", ""]
+        contract = self.economic_contract
+        if contract:
+            budget = contract.budget
+            if budget.status == "known":
+                lines.append(
+                    f"- Presupuesto: {budget.amount} {budget.currency} por "
+                    f"{'mes' if budget.period == 'month' else 'año'}"
+                )
+            else:
+                lines.append("- Presupuesto: desconocido")
+        else:
+            lines.append("- Presupuesto: sin contrato económico")
+        lines += [
+            f"- Región: `{self.region}`",
+            "",
+            "El precio en USD lo calcula FinOps con AWS Pricing; aquí se fijan "
+            "los volúmenes de uso que lo determinan.",
+            "",
+            "## Supuestos de consumo",
+            "",
+            "| Recurso | Métrica | Cantidad | Unidad |",
+            "| --- | --- | --- | --- |",
+        ]
+        if contract:
+            for pricing_input in contract.pricing_inputs:
+                for dim in pricing_input.dimensions_list():
+                    quantity = "desconocida" if dim.quantity is None else dim.quantity
+                    lines.append(
+                        f"| {pricing_input.resource_id} | {dim.metric} "
+                        f"| {quantity} | {dim.unit} |"
+                    )
+        else:
+            for item in self.cost_assumptions:
+                lines.append(
+                    f"| {item.resource_id} | {item.metric} | {item.quantity} | {item.unit} |"
+                )
+        blocking = self.finops_blocking_reasons()
+        lines += ["", "## Bloqueos para FinOps", ""]
+        lines += [f"- {reason}" for reason in blocking] or ["- Ninguno."]
+        return "\n".join(lines) + "\n"
+
     def artifacts(self) -> dict[str, str]:
         requirements = "# Requisitos de arquitectura\n\n" + "\n".join(
             f"- **{item.requirement_id}** {item.description} — Fuente: {item.source}"
@@ -298,6 +380,8 @@ class ArchitecturePackage(Contract):
         )
         artifacts = {
             "requirements.md": requirements + "\n",
+            "plan.md": self._plan_markdown(),
+            "cost-estimate.md": self._cost_estimate_markdown(),
             "architecture.md": resources + "\n",
             "architecture.mmd": self.diagram_mermaid.rstrip() + "\n",
             "adrs.md": adrs + "\n",
