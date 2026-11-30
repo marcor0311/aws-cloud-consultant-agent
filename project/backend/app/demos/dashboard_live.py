@@ -175,6 +175,11 @@ class LiveDashboardFlow(DashboardFlow):
             )
         except Exception as error:
             self.engineering_error = f"Ingeniería no está configurada: {error}"
+        from app.delivery.fast_engineering import FastEngineering
+
+        self.fast_engineering = FastEngineering(
+            self.store, PROJECT_DIR / "data" / "engineering-workspaces"
+        )
         self.closure = None
         try:
             from app.bootstrap import create_report_runtime
@@ -1328,6 +1333,176 @@ class LiveDashboardFlow(DashboardFlow):
             }
         }
 
+    @staticmethod
+    def _engineering_fast():
+        return os.getenv("ENGINEERING_MODE", "fast") == "fast"
+
+    def _fast_stages(self, case_id, record, revision, view):
+        """Agent 5 writes the IaC in one Codex task; Agent 6 returns the PDF."""
+        run = self.fast_engineering.status(case_id, revision)
+        if not run:
+            package = self.store.get(f"architecture-artifact:{case_id}:{revision}")[
+                "package"
+            ]
+            run = self.fast_engineering.start(
+                case_id, revision, record["repository"]["full_name"], package
+            )
+        files = sorted((run.get("files") or {}).keys())
+        checks = run.get("checks") or {}
+        validate = (checks.get("validate") or {}).get("status")
+        decided = (run.get("decision") or {}).get("decision")
+        if run["status"] == "running":
+            detail = (
+                f"Codex ({run['model']}, {run['effort']}) está escribiendo el Terraform "
+                "con los módulos de línea base."
+            )
+        elif run["status"] == "failed":
+            detail = f"Falló la implementación: {run.get('error')}"
+        elif decided == "approved":
+            pr = run["github"]["pull_request"]
+            detail = f"Terraform aprobado e integrado en main con {pr['url']}."
+        else:
+            detail = (
+                f"Terraform listo: {len(files)} archivos, terraform validate "
+                f"{'correcto' if validate == 'passed' else 'con errores'}."
+            )
+        groups = [
+            {
+                "id": "code",
+                "title": "Código Terraform",
+                "files": ["infra/*.tf", "infra/*.tfvars"],
+            },
+            {"id": "docs", "title": "Documentación", "files": ["infra/*.md"]},
+        ]
+        pr = (run.get("github") or {}).get("pull_request")
+        view["engineering"] = {
+            "status": detail,
+            "running": run["status"] == "running",
+            "failed": run["status"] == "failed",
+            "can_retry": run["status"] == "failed",
+            "case_id": case_id,
+            "revision": revision,
+            "document_names": files,
+            "deliverables": self._deliverables(
+                groups, files, run["status"] == "running"
+            ),
+            "checks": {
+                "local": validate
+                or ("running" if run["status"] == "running" else None),
+                "pr": {"state": "merged", "url": pr["url"], "number": pr["number"]}
+                if pr
+                else None,
+            },
+            "decision": {
+                "revision": revision,
+                "architect": (record.get("issue") or {}).get("assignee")
+                or "arquitecto",
+                "can_approve": validate == "passed",
+            }
+            if run["status"] == "done" and not decided
+            else None,
+            "decided": decided,
+        }
+        view["process_stage"] = 5
+        if decided == "approved":
+            view["report"] = self._fast_report(case_id, record, revision, run)
+            view["process_stage"] = 6
+        return view
+
+    def _fast_report(self, case_id, record, revision, run):
+        key = f"report-fast:{case_id}:{revision}"
+        if not self.store.get(key):
+            from app.delivery.executive_pdf import render
+
+            package = self.store.get(f"architecture-artifact:{case_id}:{revision}")[
+                "package"
+            ]
+            estimate = self.call(
+                self.finops,
+                "consultar_estimacion_catalogo",
+                expediente_id=case_id,
+                revision=revision,
+            )["analysis"]
+            arch = self.call(
+                self.architecture, "consultar_entrega_finops", expediente_id=case_id
+            )
+            eng = self.call(
+                self.finops,
+                "consultar_entrega_ingenieria",
+                expediente_id=case_id,
+                revision=revision,
+            )
+            project = self._current_project() or {}
+            pdf = render(
+                {
+                    "project": project.get("name") or package["project_id"],
+                    "company": project.get("company") or "",
+                    "region": package["region"],
+                    "monthly_cost": estimate["monthly_subtotal"],
+                    "monthly_budget": estimate["monthly_budget"],
+                    "budget_result": estimate["budget_result"],
+                    "stages": [
+                        (
+                            "1. Agenda y preparación",
+                            "Insumos aprobados",
+                            "docs/01-discovery/",
+                        ),
+                        (
+                            "2. Apertura",
+                            "Aprobado por la junta",
+                            record["issue"]["url"],
+                        ),
+                        (
+                            "3. Arquitectura",
+                            f"Revisión {revision} aprobada",
+                            arch["pull_request"]["url"],
+                        ),
+                        (
+                            "4. FinOps",
+                            f"USD {estimate['monthly_subtotal']}/mes",
+                            eng["pull_request"]["url"],
+                        ),
+                        (
+                            "5. Ingeniería",
+                            "Terraform integrado",
+                            run["github"]["pull_request"]["url"],
+                        ),
+                    ],
+                    "resources": [
+                        f"{item['resource_id']}: {item['aws_service']}"
+                        for item in package["resources"]
+                    ],
+                    "pending": [
+                        f"Sin tarifa en el catálogo: {item}"
+                        for item in estimate["pending_resources"]
+                    ],
+                }
+            )
+            import base64
+
+            self.store.put(key, "report_fast", {"pdf": base64.b64encode(pdf).decode()})
+        return {
+            "status": "Informe ejecutivo listo en PDF.",
+            "case_id": case_id,
+            "revision": 1,
+            "running": False,
+            "failed": False,
+            "closed": True,
+            "document_names": ["informe-ejecutivo.pdf"],
+            "deliverables": self._deliverables(
+                [
+                    {
+                        "id": "pdf",
+                        "title": "Informe ejecutivo",
+                        "files": ["informe-ejecutivo.pdf"],
+                    }
+                ],
+                ["informe-ejecutivo.pdf"],
+                False,
+            ),
+            "decision": None,
+        }
+
     def _finops_view(self, case_id, record):
         """Once Architecture approves, Agent 4 estimates on its own; FinOps decides."""
         try:
@@ -1454,6 +1629,9 @@ class LiveDashboardFlow(DashboardFlow):
         else:
             finops["status"] = handoff.get("error") or "Integrando costos en main…"
             return view
+        if self._engineering_fast():
+            self.engineering_issue = handoff["next_issue"]["number"]
+            return self._fast_stages(case_id, record, finops["revision"], view)
         engineering = self._engineering_view(case_id, record, finops["revision"])
         view.update(engineering)
         if engineering.get("engineering"):
@@ -1584,6 +1762,21 @@ class LiveDashboardFlow(DashboardFlow):
 
     def engineering_decision(self, approve):
         snapshot = self.snapshot()
+        if self._engineering_fast():
+            engineering = snapshot.get("engineering") or {}
+            if not engineering.get("decision"):
+                raise ValueError(
+                    "La entrega técnica todavía no está lista para decidir."
+                )
+            self.fast_engineering.decide(
+                snapshot["case_id"],
+                engineering["revision"],
+                approve,
+                engineering["decision"]["architect"],
+                self.engineering_issue,
+                os.getenv("ENGINEERING_GITHUB_LOGIN") or "",
+            )
+            return self.snapshot()
         engineering = snapshot.get("engineering") or {}
         if not engineering.get("decision"):
             raise ValueError("La entrega técnica todavía no está lista para decidir.")
@@ -1597,6 +1790,12 @@ class LiveDashboardFlow(DashboardFlow):
         return self.snapshot()
 
     def engineering_documents(self, case_id, revision):
+        if self._engineering_fast():
+            run = self.fast_engineering.status(case_id, revision) or {}
+            return {
+                name: content.encode()
+                for name, content in (run.get("files") or {}).items()
+            }
         if case_id != self._case_id() or not self.engineering:
             return {}
         intake = self.engineering.case_intake(case_id)
@@ -1689,6 +1888,19 @@ class LiveDashboardFlow(DashboardFlow):
     def report_documents(self, case_id, revision):
         if case_id != self._case_id():
             return {}
+        if self._engineering_fast():
+            import base64
+
+            saved = (
+                [item for item in self.store.list("report_fast") if item.get("pdf")]
+                if hasattr(self.store, "list")
+                else []
+            )
+            return (
+                {"informe-ejecutivo.pdf": base64.b64decode(saved[-1]["pdf"])}
+                if saved
+                else {}
+            )
         try:
             return self.closure.documents(*self._report_intake())
         except (ValueError, LookupError):
