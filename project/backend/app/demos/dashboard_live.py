@@ -1435,7 +1435,8 @@ class LiveDashboardFlow(DashboardFlow):
         if decided == "approved":
             view["report"] = self._fast_report(case_id, record, revision, run)
             view["process_stage"] = 6
-            if self.store.get(f"report-closed:{case_id}"):
+            report_closed = self.store.get(f"report-closed:{case_id}") or {}
+            if (report_closed.get("github") or {}).get("status") == "delivered":
                 view["process_status"] = "completed"
         return view
 
@@ -1567,7 +1568,10 @@ class LiveDashboardFlow(DashboardFlow):
                 "report_fast",
                 {"case_id": case_id, "pdf": base64.b64encode(pdf).decode()},
             )
-        closed = self.store.get(f"report-closed:{case_id}")
+        # Closed only once the approved PDF is in the repository's main branch.
+        closed = (
+            (self.store.get(f"report-closed:{case_id}") or {}).get("github") or {}
+        ).get("status") == "delivered"
         return {
             "status": "Proyecto cerrado e issue del informe cerrado en GitHub."
             if closed
@@ -1973,67 +1977,60 @@ class LiveDashboardFlow(DashboardFlow):
         return self.snapshot()
 
     def _close_project(self, approve):
-        """Approving the report closes its GitHub issue and the whole project."""
-        import subprocess
+        """Approving the report publishes the PDF to main by PR, closes its issue
+        and closes the project. Deterministic and resumable."""
+        import base64
+
+        from app.integrations.github_handoff import deliver_stage
 
         case_id = self._case_id()
         if not approve:
             raise ValueError(
                 "Indica los ajustes del informe en el issue antes de cerrarlo."
             )
-        if self.store.get(f"report-closed:{case_id}"):
+        key = f"report-closed:{case_id}"
+        closed = self.store.get(key) or {}
+        if closed.get("github", {}).get("status") == "delivered":
             return self.snapshot()
         record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
-        repository = record["repository"]["full_name"]
         runs = [
             item
             for item in self.store.list("engineering_fast")
             if item.get("case_id") == case_id and item.get("github")
         ]
         issue = runs[-1]["github"]["next_issue"] if runs else None
-        if issue:
-            state = subprocess.run(
-                [
-                    "gh",
-                    "issue",
-                    "view",
-                    str(issue["number"]),
-                    "-R",
-                    repository,
-                    "--json",
-                    "state",
-                    "-q",
-                    ".state",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout.strip()
-            if state != "CLOSED":
-                closed = subprocess.run(
-                    [
-                        "gh",
-                        "issue",
-                        "close",
-                        str(issue["number"]),
-                        "-R",
-                        repository,
-                        "--comment",
-                        "Informe ejecutivo aprobado. Proyecto cerrado.",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if closed.returncode != 0:
-                    raise ValueError(
-                        f"No se pudo cerrar el issue del informe: {closed.stderr.strip()}"
-                    )
+        saved = [
+            item
+            for item in self.store.list("report_fast")
+            if item.get("case_id") == case_id and item.get("pdf")
+        ]
+        if not saved:
+            raise ValueError("El informe ejecutivo todavía no está generado.")
+        github = deliver_stage(
+            repository=record["repository"]["full_name"],
+            branch="report/informe-ejecutivo",
+            folder="docs/06-executive",
+            documents={"informe-ejecutivo.pdf": base64.b64decode(saved[-1]["pdf"])},
+            commit_message="docs(informe): informe ejecutivo aprobado",
+            pr_title="Informe ejecutivo del proyecto",
+            pr_body="Informe ejecutivo aprobado por el Engagement Manager."
+            + (f"\n\nCloses #{issue['number']}" if issue else ""),
+            close_issue=issue["number"] if issue else None,
+            close_comment="Informe ejecutivo aprobado e integrado con {pr}. Proyecto cerrado.",
+            next_title=None,
+            next_body="",
+            record=closed.get("github"),
+        )
         self.store.complete_phase(case_id, "stage-6")
         self.store.put(
-            f"report-closed:{case_id}",
+            key,
             "report_closed",
-            {"case_id": case_id, "issue": issue, "closed_at": self.store.clock()},
+            {
+                "case_id": case_id,
+                "issue": issue,
+                "github": github,
+                "closed_at": closed.get("closed_at") or self.store.clock(),
+            },
         )
         return self.snapshot()
 

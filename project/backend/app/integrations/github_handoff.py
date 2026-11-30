@@ -141,7 +141,7 @@ def deliver_stage(
             )
         record["closed_issue"] = close_issue
 
-    if not record.get("next_issue"):
+    if next_title and not record.get("next_issue"):
         found = _gh_json(
             "issue",
             "list",
