@@ -64,6 +64,7 @@ def create_service(
         architect_id="codex-cloud-architect",
         github_required=True,
         require_baseline_topology=True,
+        require_priceable_designs=True,
     )
     return service, resources
 
@@ -116,6 +117,11 @@ def create_server(service):
     def validar_evidencias_proyecto(expediente_id: str) -> dict:
         """Lee y verifica las evidencias desde el merge commit; no usa el árbol mutable."""
         return call(service.validate_project_evidence, expediente_id)
+
+    @server.tool()
+    def reabrir_arquitectura_bloqueada(expediente_id: str) -> dict:
+        """Devuelve a corrección una revisión aprobada que FinOps no puede costear."""
+        return call(service.reopen_blocked_for_finops, expediente_id)
 
     @server.tool()
     def publicar_arquitectura_local(expediente_id: str) -> dict:

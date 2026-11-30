@@ -34,6 +34,7 @@ class ArchitectureService:
         diagram_renderer=None,
         github_required=False,
         require_baseline_topology=False,
+        require_priceable_designs=False,
     ):
         self.graph, self.catalog, self.store = graph, catalog, store
         self.process, self.architect_id = process, architect_id
@@ -41,6 +42,7 @@ class ArchitectureService:
         self.diagram_renderer = diagram_renderer or AwsDacRenderer()
         self.github_required = github_required
         self.require_baseline_topology = require_baseline_topology
+        self.require_priceable_designs = require_priceable_designs
         self.project_contexts = {}
         self.lock = RLock()
 
@@ -100,6 +102,21 @@ class ArchitectureService:
         if new_design:
             # Only new designs: an already generated revision can still be decided.
             self.catalog.validate_regions(package)
+            # The architect must never approve a design FinOps cannot price.
+            blocking = (
+                package.finops_blocking_reasons()
+                if self.require_priceable_designs
+                else []
+            )
+            if blocking:
+                raise ValueError(
+                    "FinOps no podría costear este diseño. Da una cantidad mensual y "
+                    "una procedencia a cada dimensión (usa source_type architecture "
+                    "con tu supuesto de dimensionamiento si no sale de los insumos). "
+                    "Pendientes: "
+                    + ", ".join(blocking[:20])
+                    + (f" y {len(blocking) - 20} más." if len(blocking) > 20 else ".")
+                )
 
     def _render_revision_diagram(self, case_id, revision, digest, source):
         if not source:
@@ -839,6 +856,35 @@ class ArchitectureService:
             self.graph.continue_run(self.thread_id(case_id))
             self._sync(case_id)
             return self.get(case_id)
+
+    def reopen_blocked_for_finops(self, case_id):
+        """An approved design FinOps cannot price goes back to Agent 3 for a new revision."""
+        with (
+            self.lock,
+            self.store.lock(f"architecture:{case_id}") if self.store else nullcontext(),
+            self._agent_work(case_id, "reopen-blocked-for-finops"),
+        ):
+            state = self.get(case_id)["state"]
+            if state.get("status") != "blocked_for_finops_inputs":
+                raise ValueError("El diseño no está bloqueado para FinOps.")
+            reasons = (state.get("handoff") or {}).get("blocking_reasons") or []
+            feedback = (
+                "FinOps no puede costear la revisión aprobada: faltan cantidades o "
+                "procedencias de consumo. Da a cada dimensión una cantidad mensual con su "
+                "procedencia; si no sale de los insumos, usa un supuesto de arquitectura "
+                "documentado. Pendientes: " + ", ".join(reasons[:40])
+            )
+            self.graph.update(
+                self.thread_id(case_id),
+                {
+                    "status": "changes_requested",
+                    "decision": "revise",
+                    "feedback": feedback,
+                },
+                after_step="architect_review",
+            )
+            self._sync(case_id)
+            return {**self.get(case_id), "feedback": feedback}
 
     def request_finops_correction(self, case_id, request):
         correction = FinOpsCorrectionRequest.model_validate(request)

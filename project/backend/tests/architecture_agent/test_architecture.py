@@ -429,3 +429,35 @@ def test_approved_architecture_advances_main_process_to_finops(tmp_path, proposa
     assert handoff["to_actor"] == "finops-agent"
     store.engine.dispose()
     connection.close()
+
+
+def _unpriceable(proposal):
+    incomplete = deepcopy(proposal)
+    dimension = incomplete["economic_contract"]["pricing_inputs"][0]["dimensions"][0]
+    dimension.update(
+        quantity=None,
+        missing_reason="Falta confirmar el almacenamiento promedio.",
+        source={"source_type": "unknown", "notes": "Pendiente."},
+    )
+    return incomplete
+
+
+def test_priceable_gate_rejects_designs_finops_cannot_price(proposal, tmp_path):
+    connection, service = service_at(tmp_path / "gate.sqlite3")
+    service.require_priceable_designs = True
+    with pytest.raises(ValueError, match="FinOps no podría costear"):
+        service.start("gated", "issue-19", _unpriceable(proposal))
+    connection.close()
+
+
+def test_blocked_approved_design_reopens_for_correction(proposal, tmp_path):
+    connection, service = service_at(tmp_path / "reopen.sqlite3")
+    current = service.start("reopen", "issue-19", _unpriceable(proposal))["state"]
+    service.review("reopen", 1, current["artifact_sha256"], "approve")
+    reopened = service.reopen_blocked_for_finops("reopen")
+    assert reopened["state"]["status"] == "changes_requested"
+    assert "quantity_unknown:documents" in reopened["feedback"]
+    corrected = service.replace("reopen", 1, proposal)["state"]
+    assert corrected["status"] == "awaiting_review"
+    assert corrected["revision"] == 2
+    connection.close()

@@ -317,6 +317,7 @@ function showOpening(state) {
         : fin.decided === "approved" ? "Estimación aprobada" : "Estimación de costos";
     } else if (arch) {
       title = arch.running ? "El agente 3 está diseñando la arquitectura"
+        : arch.blocked_for_finops ? "Diseño aprobado, bloqueado para FinOps"
         : arch.failed ? "Falló el diseño de arquitectura" : "Diseño de arquitectura";
     }
     byId("working-title").textContent = title;

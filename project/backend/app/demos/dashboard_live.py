@@ -1082,6 +1082,13 @@ class LiveDashboardFlow(DashboardFlow):
             )
         elif status == "awaiting_review":
             detail = "Diseño listo para la decisión del arquitecto."
+        elif status == "blocked_for_finops_inputs":
+            missing = len((design.get("handoff") or {}).get("blocking_reasons") or [])
+            detail = (
+                "Diseño aprobado, pero FinOps no puede costearlo: faltan "
+                f"{missing} cantidades o procedencias de consumo. Reintenta para que "
+                "el agente 3 genere una revisión con todas las cantidades."
+            )
         elif failed:
             detail = self.architect.failure_message(run)
         else:
@@ -1092,9 +1099,16 @@ class LiveDashboardFlow(DashboardFlow):
                 "status": detail,
                 "running": running,
                 "started_at": (run or {}).get("started_at") if running else None,
-                "failed": failed and status != "awaiting_review",
+                "failed": (failed and status != "awaiting_review")
+                or status == "blocked_for_finops_inputs",
+                "blocked_for_finops": status == "blocked_for_finops_inputs",
                 "can_retry": bool(
-                    failed and issue and status in (None, "changes_requested")
+                    issue
+                    and not running
+                    and (
+                        (failed and status in (None, "changes_requested"))
+                        or status == "blocked_for_finops_inputs"
+                    )
                 ),
                 "case_id": case_id,
                 "revision": design.get("revision"),
@@ -1521,7 +1535,15 @@ class LiveDashboardFlow(DashboardFlow):
                 "El expediente no tiene una generación fallida que se pueda reintentar."
             )
         run = self.architect.status(case_id) or {}
-        self._start_architecture(case_id, feedback=run.get("feedback") or "")
+        feedback = run.get("feedback") or ""
+        if architecture.get("blocked_for_finops"):
+            # Approved but unpriceable: Agent 3 reopens it and Codex corrects it.
+            feedback = self.call(
+                self.architecture,
+                "reabrir_arquitectura_bloqueada",
+                expediente_id=case_id,
+            )["feedback"]
+        self._start_architecture(case_id, feedback=feedback)
         return self.snapshot()
 
     def architecture_decision(self, approve):

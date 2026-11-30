@@ -81,8 +81,11 @@ Pasos:
 Consumo para FinOps (no cotices precios: FinOps calcula el costo en USD):
 - No ejecutes scripts de cotización ni consultes listas de precios o AWS Pricing.
 - En economic_contract 1.1, da un pricing_input por recurso con las cantidades
-  mensuales por dimensión, su fuente y los requisitos que las justifican. Si una
-  cantidad no se puede derivar de los insumos, déjala sin valor con missing_reason.
+  mensuales por dimensión, su fuente y los requisitos que las justifican. Toda
+  dimensión lleva cantidad y procedencia: si no sale de los insumos, estímala tú
+  con source_type architecture, source_reference al supuesto de dimensionamiento o
+  ADR y notes con el cálculo. Nunca dejes quantity vacía ni source_type unknown:
+  la herramienta rechaza un diseño que FinOps no puede costear.
 - Conserva el tope de consumo AWS de la entrega aprobada, con su fuente, moneda,
   período y alertas pactadas. Distingue escenarios, regiones, ambientes y
   dependencias compartidas, y cuenta cada dependencia compartida una vez.
@@ -158,10 +161,9 @@ class CodexArchitect:
             state = self.design.get(run["case_id"])["state"]
         except ValueError:
             return False
-        return (
-            state.get("revision", 0) > run.get("base_revision", 0)
-            and state.get("status") == "awaiting_review"
-        )
+        # Any later status (approved, blocked, handed to FinOps) still means
+        # Codex registered the revision; only the revision number matters.
+        return state.get("revision", 0) > run.get("base_revision", 0)
 
     def status(self, case_id):
         run = self.store.get(f"architecture-run:{case_id}")
