@@ -365,6 +365,7 @@ def create_runtime(
             process,
             architect_id="cloud-solutions-architect",
             github_required=True,
+            require_baseline_topology=settings.mode == "live",
         )
         from app.finops.service import FinOpsService
 

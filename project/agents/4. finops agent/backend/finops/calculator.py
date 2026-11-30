@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from app.architecture.economics import AssumptionSource, S3PricingInput
+from app.architecture.economics import AssumptionSource, IamPricingInput, S3PricingInput
 from app.finops.models import FinOpsIntake, FinOpsModel
 
 
@@ -43,13 +43,17 @@ class CalculatorResourceInstruction(FinOpsModel):
     service_code: str = Field(min_length=1, max_length=80)
     region: str = Field(pattern=r"^[a-z]{2}(?:-[a-z]+)+-[0-9]$")
     configuration: dict[str, str] = Field(default_factory=dict, max_length=20)
-    status: Literal["ready", "blocked"]
-    dimensions: list[CalculatorDimensionInstruction] = Field(
-        min_length=1, max_length=50
-    )
+    status: Literal["ready", "blocked", "no_direct_charge"]
+    dimensions: list[CalculatorDimensionInstruction] = Field(max_length=50)
 
     @model_validator(mode="after")
     def status_matches_dimensions(self):
+        if self.status == "no_direct_charge":
+            if self.service_type != "iam" or self.dimensions:
+                raise ValueError("Solo IAM sin consumos admite no_direct_charge.")
+            return self
+        if not self.dimensions:
+            raise ValueError("Una instrucción de costo requiere dimensiones.")
         blocked = any(item.status == "blocked" for item in self.dimensions)
         if (self.status == "blocked") != blocked:
             raise ValueError("El estado del recurso debe reflejar sus dimensiones.")
@@ -139,10 +143,12 @@ class PricingCalculatorPreparer:
         if isinstance(pricing_input, S3PricingInput):
             dimensions = [self._s3_dimension(item) for item in pricing_input.dimensions]
         else:
-            dimensions = [
-                self._unsupported_dimension(pricing_input.service_type, item)
-                for item in pricing_input.dimensions
-            ]
+            dimensions = [self._dimension(item) for item in pricing_input.dimensions]
+        status = "ready"
+        if isinstance(pricing_input, IamPricingInput):
+            status = "no_direct_charge"
+        elif any(item.status == "blocked" for item in dimensions):
+            status = "blocked"
         return CalculatorResourceInstruction(
             resource_id=pricing_input.resource_id,
             service_type=pricing_input.service_type,
@@ -150,11 +156,7 @@ class PricingCalculatorPreparer:
             service_code=pricing_input.service_code,
             region=pricing_input.region,
             configuration=self._resource_configuration(pricing_input),
-            status=(
-                "blocked"
-                if any(item.status == "blocked" for item in dimensions)
-                else "ready"
-            ),
+            status=status,
             dimensions=dimensions,
         )
 
@@ -184,7 +186,7 @@ class PricingCalculatorPreparer:
         }
 
     @staticmethod
-    def _unsupported_attributes(dimension):
+    def _dimension_attributes(dimension):
         common = {
             "dimension_id",
             "metric",
@@ -194,55 +196,38 @@ class PricingCalculatorPreparer:
             "source",
             "requirement_ids",
             "missing_reason",
+            "pricing_attributes",
         }
-        return {
+        attributes = {
             name: str(value)
             for name, value in dimension.model_dump(mode="json").items()
             if name not in common and value is not None
         }
+        return {**getattr(dimension, "pricing_attributes", {}), **attributes}
 
     def _s3_dimension(self, dimension):
-        if dimension.quantity is None:
-            return CalculatorDimensionInstruction(
-                dimension_id=dimension.dimension_id,
-                metric=dimension.metric,
-                status="blocked",
-                calculator_parameter=S3_PARAMETERS[dimension.metric],
-                quantity=None,
-                unit=dimension.unit,
-                attributes=self._attributes(dimension),
-                source=dimension.source,
-                requirement_ids=dimension.requirement_ids,
-                blocking_reason=(
-                    f"missing_quantity:{dimension.dimension_id}:"
-                    f"{dimension.missing_reason}"
-                ),
-            )
-        return CalculatorDimensionInstruction(
-            dimension_id=dimension.dimension_id,
-            metric=dimension.metric,
-            status="ready",
-            calculator_parameter=S3_PARAMETERS[dimension.metric],
-            quantity=dimension.quantity,
-            unit=dimension.unit,
-            attributes=self._attributes(dimension),
-            source=dimension.source,
-            requirement_ids=dimension.requirement_ids,
+        return self._dimension(
+            dimension, S3_PARAMETERS[dimension.metric], self._attributes(dimension)
         )
 
-    @staticmethod
-    def _unsupported_dimension(service_type, dimension):
+    @classmethod
+    def _dimension(cls, dimension, parameter=None, attributes=None):
+        if attributes is None:
+            attributes = cls._dimension_attributes(dimension)
+        missing = dimension.quantity is None
         return CalculatorDimensionInstruction(
             dimension_id=dimension.dimension_id,
             metric=dimension.metric,
-            status="blocked",
+            status="blocked" if missing else "ready",
+            calculator_parameter=parameter or dimension.metric,
             quantity=dimension.quantity,
             unit=dimension.unit,
-            attributes=PricingCalculatorPreparer._unsupported_attributes(dimension),
+            attributes=attributes,
             source=dimension.source,
             requirement_ids=dimension.requirement_ids,
             blocking_reason=(
-                f"unsupported_dimension:{service_type}:"
-                f"{dimension.dimension_id}:{dimension.metric}"
+                f"missing_quantity:{dimension.dimension_id}:{dimension.missing_reason}"
+                if missing
+                else None
             ),
         )

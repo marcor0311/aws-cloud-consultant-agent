@@ -804,7 +804,9 @@ def render_one_page(path, transcript, label, context, rows, highlights=()):
 
 def figure_label(label):
     """Keep units and explanatory words out of the large-number line."""
-    match = re.fullmatch(r"((?:[A-Z]{3} )?[<>≤≥~]?[\d.,]+(?: ?%)?)[ \t]+([^%\s].*)", label)
+    match = re.fullmatch(
+        r"((?:[A-Z]{3} )?[<>≤≥~]?[\d.,]+(?: ?%)?)[ \t]+([^%\s].*)", label
+    )
     if match and not re.match(
         r"(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\b", match[2], re.I
     ):

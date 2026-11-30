@@ -6,29 +6,39 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.architecture.diagram_layout import arrange_awsdac
+
 AWSDAC_VERSION = "0.24"
 AWSDAC_DEFINITION_URL = (
     "https://raw.githubusercontent.com/awslabs/diagram-as-code/"
     f"v{AWSDAC_VERSION}/definitions/definition-for-aws-icons-light.yaml"
 )
-SUPPORTED_AWS_RESOURCE_TYPES = frozenset(
-    {
-        "AWS::ApiGateway::RestApi",
-        "AWS::CloudFront::Distribution",
-        "AWS::Cognito::UserPool",
-        "AWS::DynamoDB::Table",
-        "AWS::EC2::Instance",
-        "AWS::EC2::InternetGateway",
-        "AWS::EC2::Subnet",
-        "AWS::EC2::VPC",
-        "AWS::KMS",
-        "AWS::Lambda::Function",
-        "AWS::S3::Bucket",
-        "AWS::SNS::Topic",
-        "AWS::SQS::Queue",
-        "AWS::WAFv2::WebACL",
-    }
-)
+TERRAFORM_RESOURCE_TYPES = {
+    "AWS::ApiGateway::RestApi": "aws_api_gateway_rest_api",
+    "AWS::ApiGatewayV2::Api": "aws_apigatewayv2_api",
+    "AWS::CloudFront::Distribution": "aws_cloudfront_distribution",
+    "AWS::Cognito::UserPool": "aws_cognito_user_pool",
+    "AWS::DynamoDB::Table": "aws_dynamodb_table",
+    "AWS::EC2::Instance": "aws_instance",
+    "AWS::EC2::InternetGateway": "aws_internet_gateway",
+    "AWS::EC2::Subnet": "aws_subnet",
+    "AWS::EC2::VPC": "aws_vpc",
+    "AWS::ECR": "aws_ecr_repository",
+    "AWS::ECS::Service": "aws_ecs_service",
+    "AWS::EKS": "aws_eks_cluster",
+    "AWS::ElasticLoadBalancingV2::LoadBalancer": "aws_lb",
+    "AWS::Events": "aws_cloudwatch_event_bus",
+    "AWS::IAM::Role": "aws_iam_role",
+    "AWS::KMS": "aws_kms_key",
+    "AWS::Lambda::Function": "aws_lambda_function",
+    "AWS::Logs": "aws_cloudwatch_log_group",
+    "AWS::RDS::DBInstance": "aws_db_instance",
+    "AWS::S3::Bucket": "aws_s3_bucket",
+    "AWS::SNS::Topic": "aws_sns_topic",
+    "AWS::SQS::Queue": "aws_sqs_queue",
+    "AWS::StepFunctions": "aws_sfn_state_machine",
+    "AWS::WAFv2::WebACL": "aws_wafv2_web_acl",
+}
 
 
 class TopologyContract(BaseModel):
@@ -42,7 +52,7 @@ class TopologyNode(TopologyContract):
 
     @model_validator(mode="after")
     def resource_type_is_supported(self):
-        if self.aws_resource_type not in SUPPORTED_AWS_RESOURCE_TYPES:
+        if self.aws_resource_type not in TERRAFORM_RESOURCE_TYPES:
             raise ValueError(
                 "Tipo AWS no verificado en la definición awsdac fijada: "
                 f"{self.aws_resource_type}."
@@ -127,11 +137,13 @@ class ArchitectureTopology(TopologyContract):
                 link["LineStyle"] = "dashed"
             links.append(link)
         return {
-            "Diagram": {
-                "DefinitionFiles": [{"Type": "URL", "Url": AWSDAC_DEFINITION_URL}],
-                "Resources": resources,
-                "Links": links,
-            }
+            "Diagram": arrange_awsdac(
+                {
+                    "DefinitionFiles": [{"Type": "URL", "Url": AWSDAC_DEFINITION_URL}],
+                    "Resources": resources,
+                    "Links": links,
+                }
+            )
         }
 
     def awsdac_yaml(self) -> str:

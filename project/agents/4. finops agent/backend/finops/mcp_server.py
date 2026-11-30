@@ -9,6 +9,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app.core.config import BACKEND_DIR
+from app.finops.evidence import CalculatorExport
 from app.finops.service import FinOpsService
 from app.persistence.workflow import WorkflowStore
 
@@ -78,13 +79,15 @@ def create_server(service):
         expediente_id: str,
         revision: int,
         evidencia: dict[str, Any] | None = None,
+        exportacion_aws: CalculatorExport | None = None,
     ) -> dict[str, Any]:
-        """Prepara la ejecución para Codex o valida la evidencia real devuelta."""
+        """Prepara AWS Calculator o importa el JSON oficial, respaldo CSV/PDF y campos observados."""
         return call(
             service.generate_aws_estimate,
             expediente_id,
             revision,
             evidencia,
+            exportacion_aws,
         )
 
     @server.tool()
@@ -240,6 +243,24 @@ def create_server(service):
     def consultar_metricas_finops(expediente_id: str) -> dict:
         """Consulta Lead Time, Process Time, espera, retrabajo y handoffs."""
         return call(service.metrics, expediente_id)
+
+    @server.tool()
+    def registrar_decision_analista(
+        expediente_id: str,
+        revision: int,
+        aprobar: bool,
+        analista: str,
+        justificacion: str = "",
+    ) -> dict:
+        """Registra el sí/no del FinOps Analyst sobre el análisis vigente."""
+        return call(
+            service.analyst_decision,
+            expediente_id,
+            revision,
+            aprobar,
+            analista,
+            justificacion,
+        )
 
     @server.tool()
     def consultar_historial_finops(expediente_id: str, revision: int) -> dict:

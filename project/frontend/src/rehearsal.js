@@ -148,6 +148,9 @@ function showPackage(draft) {
 }
 
 function agentName(state) {
+  if (state.report) return "Agente 6: Informe ejecutivo";
+  if (state.engineering) return "Agente 5: Ingeniería";
+  if (state.finops) return "Agente 4: FinOps";
   if (state.architecture) return "Agente 3: Arquitectura";
   return ["board", "direction"].includes(state.stage) || state.outcome
     ? "Agente 2: Apertura" : "Agente 1: Engagement";
@@ -235,32 +238,50 @@ function showBoard(state) {
 function renderOpeningPlan(plan) {
   const sheet = byId("plan");
   sheet.className = "opening-plan";
-  const initials = plan.architect.split(" ").map((word) => word[0]).join("").slice(0, 2);
-  const tile = (label, value, extra) => {
-    const box = element("div", "", "plan-tile");
-    if (extra) box.append(extra);
-    box.append(element("small", label), element("strong", value));
-    return box;
+  const architectName = plan.architect_name || plan.architect;
+  const initials = architectName.split(" ").map((word) => word[0]).join("").slice(0, 2);
+  const row = (label, ...value) => {
+    const line = element("div", "", "plan-row");
+    const cell = element("div", "", "plan-value");
+    cell.append(...value);
+    line.append(element("span", label, "plan-label"), cell);
+    return line;
   };
+  const text = (value, className) => element("span", value, className);
+  const budget = plan.cloud_budget
+    ? `${money.format(plan.cloud_budget.monthly_usd)}/mes × ${plan.cloud_budget.months} meses`
+    : plan.budget_usd ? money.format(plan.budget_usd) : null;
+  const person = element("div", "", "plan-person");
+  person.append(
+    element("span", initials, "avatar"),
+    text(architectName, "plan-strong"),
+  );
   sheet.replaceChildren(
     element("h4", plan.project, "plan-project"),
-    tile("Posición en la cola", `#${plan.queue_position}`),
-    ...(plan.cloud_budget
-      ? [tile("Consumo AWS aprobado", `${money.format(plan.cloud_budget.monthly_usd)}/mes × ${plan.cloud_budget.months} meses`)]
-      : plan.budget_usd ? [tile("Consumo AWS aprobado", money.format(plan.budget_usd))] : []),
-    tile("Arquitecto asignado", plan.architect, element("span", initials, "avatar")),
-    tile("Repositorio", plan.repository),
-    tile("Issue de arquitectura", plan.architecture_issue.title),
+    row("Posición en la cola", text(`#${plan.queue_position}`, "plan-strong")),
+    ...(budget ? [row("Consumo AWS aprobado", text(budget, "plan-strong"))] : []),
+    row("Arquitecto", person),
+    row("Repositorio", text(plan.repository, "plan-strong")),
+    row("Issue", text(plan.architecture_issue.title, "plan-strong")),
   );
 }
 
 function showOpening(state) {
   const step = state.mode === "live" ? state.opening_step : null;
   const arch = state.architecture;
-  document.getElementById("rehearsal").dataset.agent = arch ? "3" : step ? "2" : "1";
-  document.querySelector("#rehearsal .contact small").textContent = arch
+  const rep = state.report;
+  const eng = rep ? null : state.engineering;
+  const fin = rep || eng ? null : state.finops;
+  document.getElementById("rehearsal").dataset.agent = rep ? "6" : eng ? "5" : fin ? "4" : arch ? "3" : step ? "2" : "1";
+  document.querySelector("#rehearsal .contact small").textContent = rep
+    ? "Informe y cierre del proyecto" : eng
+    ? "Infraestructura con Terraform" : fin
+    ? "Estimación de costos AWS" : arch
     ? "Diseño de arquitectura AWS" : step ? "Reunión de junta directiva" : "Chat del expediente";
   renderArchitecture(arch);
+  renderFinOps(fin);
+  renderEngineering(eng);
+  renderReport(rep);
   byId("queue").hidden = step !== "priority";
   byId("architects").hidden = step !== "architect";
   byId("opening-actions").hidden = step !== "confirm";
@@ -269,11 +290,34 @@ function showOpening(state) {
     byId("budget-error").hidden = !state.opening_error;
     byId("budget-error").textContent = state.opening_error || "";
   }
-  // Something is running on its own: Agent 2 opening on GitHub or Agent 3 designing.
-  const working = arch ? !arch.decision && arch.status : step === "pending" ? state.reply : "";
+  const working = rep ? !rep.decision && !rep.presentation_pending && !rep.closed && rep.status
+    : eng ? !eng.decision && eng.status
+    : fin ? !fin.decision && fin.status
+    : arch ? !arch.decision && arch.status : step === "pending" ? state.reply : "";
   byId("working").hidden = !working;
+  byId("working-spinner").hidden = rep ? !rep.running : eng ? !eng.running : fin ? !fin.running : arch ? !arch.running : step !== "pending";
+  byId("arch-retry").hidden = Boolean(fin || eng || rep) || !arch?.can_retry;
+  byId("finops-retry").hidden = !fin?.can_retry;
+  byId("engineering-retry").hidden = !eng?.can_retry;
+  byId("report-retry").hidden = !rep?.can_retry;
   if (working) {
-    byId("working-title").textContent = arch ? "El agente 3 está diseñando la arquitectura" : "El agente 2 está abriendo el proyecto";
+    let title = "El agente 2 está abriendo el proyecto";
+    if (rep) {
+      title = rep.running ? "El agente 6 está preparando el informe ejecutivo"
+        : rep.failed ? "Falló el informe ejecutivo" : "Informe ejecutivo";
+    } else if (eng) {
+      title = eng.running ? "El agente 5 está implementando Terraform"
+        : eng.failed ? "Falló la implementación"
+        : eng.decided === "approved" ? "Entrega técnica aprobada" : "Implementación con Terraform";
+    } else if (fin) {
+      title = fin.running ? "El agente 4 está estimando los costos"
+        : fin.failed ? "Falló la estimación de costos"
+        : fin.decided === "approved" ? "Estimación aprobada" : "Estimación de costos";
+    } else if (arch) {
+      title = arch.running ? "El agente 3 está diseñando la arquitectura"
+        : arch.failed ? "Falló el diseño de arquitectura" : "Diseño de arquitectura";
+    }
+    byId("working-title").textContent = title;
     byId("working-detail").textContent = working;
   }
   const done = step === "done" || step === "rejected";
@@ -326,6 +370,44 @@ function showOpening(state) {
 }
 
 const STATUS_LABELS = {pending: "Pendiente", running: "Generando…", done: "Listo"};
+const filesKeys = {};
+
+function renderArchitectureFiles(arch) {
+  renderDeliverables(arch, "architecture", "arch");
+}
+
+// Agents 3 and 4 list their deliverables the same way: grouped, viewable, zipped.
+function renderDeliverables(work, endpoint, prefix) {
+  const root = `/rehearsal/${endpoint}/${encodeURIComponent(work.case_id)}/revisions/${work.revision}`;
+  const key = JSON.stringify([root, work.deliverables, work.document_names]);
+  if (key === filesKeys[prefix]) return;
+  filesKeys[prefix] = key;
+  const groups = work.deliverables.map((group) => ({available_files: [], ...group}));
+  const grouped = new Set(groups.flatMap(({available_files}) => available_files));
+  const remaining = (work.document_names || []).filter((name) => !grouped.has(name));
+  if (remaining.length) groups.push({title: "Otros archivos", available_files: remaining, status: "done"});
+  const documents = groups.flatMap(({available_files}) => available_files).map((name) => ({
+    name,
+    url: `${root}/documents/${name.split("/").map(encodeURIComponent).join("/")}`,
+  }));
+  const zip = byId(`${prefix}-zip`);
+  zip.hidden = !documents.length;
+  zip.href = `${root}/documents.zip`;
+
+  byId(`${prefix}-list`).replaceChildren(...groups.map(({title, available_files: names, status}) => {
+    const item = element("li", "", "insumo");
+    item.dataset.state = status === "done" ? "ready" : status === "running" ? "generating" : "pending";
+    const body = element("div", "", "insumo-body");
+    body.append(element("strong", title));
+    if (names.length) {
+      for (const name of names) body.append(documentViewButton(name, documents));
+    } else {
+      body.append(element("small", STATUS_LABELS[status], "arch-file-status"));
+    }
+    item.append(element("span", "", "insumo-status"), body);
+    return item;
+  }));
+}
 
 // Agent 3 works on its own: the deliverables on the right, only the decision on the left.
 function renderArchitecture(arch) {
@@ -336,15 +418,7 @@ function renderArchitecture(arch) {
   byId("insumos").hidden = true;
   byId("prep").hidden = true;
   byId("live-status").textContent = arch.status;
-  byId("arch-list").replaceChildren(...arch.deliverables.map(({title, files, status}) => {
-    const item = element("li", "", "insumo");
-    item.dataset.state = status === "done" ? "ready" : status === "running" ? "generating" : "pending";
-    const body = element("div", "", "insumo-body");
-    body.append(element("strong", title), element("small", files.join(" · ")),
-      element("small", STATUS_LABELS[status] || status, "arch-file-status"));
-    item.append(element("span", "", "insumo-status"), body);
-    return item;
-  }));
+  renderArchitectureFiles(arch);
   if (!arch.decision) return;
   const architect = arch.decision.architect || "Arquitecto";
   const card = element("li", "", "member");
@@ -360,6 +434,191 @@ function renderArchitecture(arch) {
   byId("arch-vote").replaceChildren(card);
 }
 
+const BUDGET_LABELS = {
+  within_budget: "Dentro del presupuesto",
+  near_limit: "Cerca del límite",
+  over_budget: "Excede el presupuesto",
+  not_evaluable: "No evaluable todavía",
+};
+
+function amount(value, currency) {
+  if (value === null || value === undefined) return "—";
+  return new Intl.NumberFormat("es-CR", {style: "currency", currency}).format(Number(value));
+}
+
+// Agent 4 mirrors Agent 3: deliverables and budget on the right, only the decision on the left.
+function renderFinOps(fin) {
+  byId("finops-decision").hidden = !fin?.decision;
+  byId("finops-files").hidden = !fin;
+  if (!fin) return;
+  byId("live-panel").hidden = false;
+  byId("insumos").hidden = true;
+  byId("prep").hidden = true;
+  byId("live-status").textContent = fin.status;
+  renderDeliverables(fin, "finops", "finops");
+  const budget = byId("finops-budget");
+  budget.hidden = !fin.budget;
+  if (fin.budget) {
+    const {currency, monthly, monthly_budget: limit, result, coverage, pending} = fin.budget;
+    budget.dataset.result = result;
+    const rows = [
+      ["Estimado mensual", amount(monthly, currency)],
+      ["Presupuesto mensual", amount(limit, currency)],
+      ["Resultado", BUDGET_LABELS[result] || result],
+      ["Cobertura", `${Number(coverage)}% de los recursos`],
+    ];
+    if (pending.length) rows.push(["Pendientes", pending.join(", ")]);
+    budget.replaceChildren(...rows.flatMap(([term, value]) => [element("dt", term), element("dd", value)]));
+  }
+  if (!fin.decision) return;
+  const note = byId("finops-note");
+  note.hidden = fin.decision.can_approve;
+  note.textContent = "La estimación está incompleta o excede el presupuesto: solo puede devolverse a Arquitectura.";
+  const analyst = fin.decision.analyst;
+  const card = element("li", "", "member");
+  card.append(element("span", analyst.slice(0, 2).toUpperCase(), "avatar"), element("strong", `@${analyst}`));
+  const actions = element("span", "", "actions");
+  for (const [label, approve] of [["Sí", true], ["No", false]]) {
+    const button = element("button", label);
+    button.type = "button";
+    button.disabled = approve && !fin.decision.can_approve;
+    button.addEventListener("click", () => {
+      card.dataset.choice = approve ? "approve" : "reject";
+      card.classList.add("just-voted");
+      meetingAction("finops/decision", {member: "finops", approve});
+    });
+    actions.append(button);
+  }
+  card.append(actions);
+  byId("finops-vote").replaceChildren(card);
+}
+
+const CHECK_LABELS = {passed: "Correcta", failed: "Falló", pending: "Pendiente", running: "En curso"};
+const PR_LABELS = {open: "Abierto", approved: "Aprobado", merged: "Integrado", closed: "Cerrado"};
+
+function check(label, value, tone) {
+  const item = element("li", "", "engineering-check");
+  item.dataset.tone = tone;
+  item.append(element("span", label, "check-label"), element("strong", value));
+  return item;
+}
+
+// Agent 5 mirrors Agents 3 and 4: deliverables and checks on the right, the architect decides.
+function renderEngineering(eng) {
+  byId("engineering-decision").hidden = !eng?.decision;
+  byId("engineering-files").hidden = !eng;
+  if (!eng) return;
+  byId("live-panel").hidden = false;
+  byId("insumos").hidden = true;
+  byId("prep").hidden = true;
+  byId("finops-files").hidden = true;
+  byId("live-status").textContent = eng.status;
+  renderDeliverables(eng, "engineering", "engineering");
+  const checks = byId("engineering-checks");
+  const {local, ci, commit, pr} = eng.checks || {};
+  const items = [];
+  const tone = (state) => state === "passed" ? "ok" : state === "failed" ? "bad" : "wait";
+  if (local) items.push(check("Corrida local", CHECK_LABELS[local] || local, tone(local)));
+  if (ci) items.push(check("CI", CHECK_LABELS[ci] || ci, tone(ci)));
+  if (commit) items.push(check("Commit probado", commit.slice(0, 7), "info"));
+  if (pr) {
+    const item = check("Pull request", PR_LABELS[pr.state] || pr.state,
+      pr.state === "merged" || pr.state === "approved" ? "ok" : pr.state === "closed" ? "bad" : "wait");
+    if (pr.url) {
+      const link = element("a", `#${pr.number}`, "issue-link");
+      link.href = pr.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      item.append(link);
+    }
+    items.push(item);
+  }
+  checks.hidden = !items.length;
+  checks.replaceChildren(...items);
+  if (!eng.decision) return;
+  const note = byId("engineering-note");
+  note.hidden = eng.decision.can_approve;
+  note.textContent = "Faltan corridas exitosas local y de CI: solo puede devolverse a Ingeniería.";
+  const architect = eng.decision.architect || "arquitecto";
+  const card = element("li", "", "member");
+  card.append(element("span", architect.slice(0, 2).toUpperCase(), "avatar"), element("strong", `@${architect}`));
+  const actions = element("span", "", "actions");
+  for (const [label, approve] of [["Sí", true], ["No", false]]) {
+    const button = element("button", label);
+    button.type = "button";
+    button.disabled = approve && !eng.decision.can_approve;
+    button.addEventListener("click", () => {
+      card.dataset.choice = approve ? "approve" : "reject";
+      card.classList.add("just-voted");
+      meetingAction("engineering/decision", {member: "architect", approve});
+    });
+    actions.append(button);
+  }
+  card.append(actions);
+  byId("engineering-vote").replaceChildren(card);
+}
+
+const REPORT_METRICS = [
+  ["lead_time", "Lead time"],
+  ["process_time", "Tiempo de proceso"],
+  ["wait_time", "Tiempo de espera"],
+  ["rework", "Retrabajos"],
+];
+
+// Agent 6 mirrors the others: the report on the right; on the left the
+// Engagement Manager approves it and then records the presentation to close.
+function renderReport(rep) {
+  byId("report-decision").hidden = !rep?.decision;
+  byId("report-files").hidden = !rep;
+  byId("presentation").hidden = !rep?.presentation_pending;
+  byId("closed").hidden = !rep?.closed;
+  if (!rep) return;
+  byId("live-panel").hidden = false;
+  byId("insumos").hidden = true;
+  byId("prep").hidden = true;
+  byId("finops-files").hidden = true;
+  byId("engineering-files").hidden = true;
+  byId("live-status").textContent = rep.status;
+  renderDeliverables(rep, "report", "report");
+  const metrics = byId("report-metrics");
+  const rows = REPORT_METRICS.filter(([key]) => rep.metrics?.[key] !== undefined && rep.metrics[key] !== null)
+    .flatMap(([key, label]) => [element("dt", label), element("dd", String(rep.metrics[key]))]);
+  if (rep.partial) rows.push(element("dt", "Alcance"), element("dd", "Informe parcial"));
+  metrics.hidden = !rows.length;
+  metrics.replaceChildren(...rows);
+  if (rep.presentation_pending) {
+    byId("presentation-error").hidden = !rep.presentation_error;
+    byId("presentation-error").textContent = rep.presentation_error || "";
+    const date = byId("presentation-date");
+    if (!date.value) date.value = new Date().toISOString().slice(0, 10);
+  }
+  if (rep.closed) {
+    const {date, audience} = rep.closed;
+    byId("closed-detail").textContent = [date && `Presentado el ${date}`, audience && `a ${audience}`]
+      .filter(Boolean).join(" ") + ".";
+  }
+  if (!rep.decision) return;
+  const note = byId("report-note");
+  note.hidden = rep.decision.can_approve;
+  note.textContent = "El informe es parcial: puede aprobarse como revisión, pero no cierra el proyecto.";
+  const manager = rep.decision.manager || "engagement";
+  const card = element("li", "", "member");
+  card.append(element("span", manager.slice(0, 2).toUpperCase(), "avatar"), element("strong", `@${manager}`));
+  const actions = element("span", "", "actions");
+  for (const [label, approve] of [["Sí", true], ["No", false]]) {
+    const button = element("button", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      card.dataset.choice = approve ? "approve" : "reject";
+      card.classList.add("just-voted");
+      meetingAction("report/decision", {member: "manager", approve});
+    });
+    actions.append(button);
+  }
+  card.append(actions);
+  byId("report-vote").replaceChildren(card);
+}
+
 function architectureDecision(approve, card) {
   card.dataset.choice = approve ? "approve" : "reject";
   card.classList.add("just-voted");
@@ -367,7 +626,7 @@ function architectureDecision(approve, card) {
 }
 
 function showSteps(state) {
-  if (state.architecture) {
+  if (state.architecture || state.finops || state.engineering || state.report) {
     byId("steps").replaceChildren();
     return;
   }
@@ -487,7 +746,7 @@ function showStatus(state, animate = false) {
       ["Repositorio", plan.repository],
       ["Archivos", plan.files.join(", ")],
       ["Issue", plan.architecture_issue.title],
-      ["Arquitecto", plan.architect],
+      ["Arquitecto", plan.architect_name ? `${plan.architect_name} (@${plan.architect})` : plan.architect],
     ]);
   }
   const receipt = state.receipt;
@@ -701,6 +960,34 @@ async function meetingAction(endpoint, payload) {
   }
 }
 
+byId("report-retry").addEventListener("click", () => {
+  if (currentState?.report?.can_retry) {
+    meetingAction(`report/${encodeURIComponent(currentState.case_id)}/retry`);
+  }
+});
+byId("presentation").addEventListener("submit", (event) => {
+  event.preventDefault();
+  meetingAction("report/presentation", {
+    date: byId("presentation-date").value,
+    audience: byId("presentation-audience").value.trim(),
+  });
+});
+byId("engineering-retry").addEventListener("click", () => {
+  if (currentState?.engineering?.can_retry) {
+    meetingAction(`engineering/${encodeURIComponent(currentState.case_id)}/retry`);
+  }
+});
+byId("finops-retry").addEventListener("click", () => {
+  if (currentState?.finops?.can_retry) {
+    meetingAction(`finops/${encodeURIComponent(currentState.case_id)}/retry`);
+  }
+});
+byId("arch-retry").addEventListener("click", () => {
+  if (currentState?.architecture?.can_retry) {
+    meetingAction(`architecture/${encodeURIComponent(currentState.case_id)}/retry`);
+  }
+});
+
 byId("queue-list").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-position]");
   if (button) meetingAction("chat", {text: button.dataset.position});
@@ -715,7 +1002,15 @@ byId("budget").addEventListener("submit", (event) => {
   const months = byId("budget-months").value.trim();
   if (amount && months) meetingAction("chat", {text: `${amount} x ${months}`});
 });
-byId("opening-confirm").addEventListener("click", () => meetingAction("chat", {text: "sí"}));
+byId("opening-confirm").addEventListener("click", () => {
+  // Opening on GitHub takes a while: show the loader until Agent 3 takes over.
+  byId("confirmation").hidden = true;
+  byId("working").hidden = false;
+  byId("working-title").textContent = "El agente 2 está abriendo el proyecto";
+  byId("working-detail").textContent =
+    "Creando el repositorio y el issue de arquitectura; luego el agente 3 toma el expediente.";
+  meetingAction("chat", {text: "sí"});
+});
 byId("opening-back").addEventListener("click", () => meetingAction("chat", {text: "no"}));
 
 initialize();
@@ -731,7 +1026,7 @@ field.addEventListener("keydown", (event) => {
 function showContact(state) {
   const name = agentName(state);
   byId("title").textContent = name;
-  byId("avatar").textContent = name.startsWith("Agente 3") ? "A3" : name.startsWith("Agente 2") ? "A2" : "A1";
+  byId("avatar").textContent = name.startsWith("Agente 6") ? "A6" : name.startsWith("Agente 5") ? "A5" : name.startsWith("Agente 4") ? "A4" : name.startsWith("Agente 3") ? "A3" : name.startsWith("Agente 2") ? "A2" : "A1";
 }
 
 const simulate = byId("simulate");
@@ -873,7 +1168,7 @@ function renderProjects(state) {
     button.disabled = project.active;
     button.append(
       element("strong", projectTitle(project)),
-      element("small", [project.company, STAGE_LABELS[project.stage] || "En preparación"].filter(Boolean).join(" · ")),
+      element("small", [project.company, STAGE_LABELS[project.stage] || "En preparación"].filter(Boolean).join(", ")),
     );
     if (project.active) button.setAttribute("aria-current", "true");
     button.addEventListener("click", () => projectRequest(`/rehearsal/projects/${project.id}/select`, "POST"));
@@ -987,6 +1282,9 @@ const FILE_LABELS = {
   "presentacion.pdf": "Presentación (PDF)",
   "transcripcion.pdf": "Transcripción",
   "transcripcion.md": "Transcripción",
+  "architecture.png": "Diagrama AWS (PNG)",
+  "architecture.aws-dac.yaml": "Código AWS Diagram as Code (YAML)",
+  "architecture.mmd": "Código Mermaid",
 };
 let attachmentsKey = "";
 
@@ -995,8 +1293,17 @@ function fileSize(bytes) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function documentUrl(name, download = false) {
-  return `/rehearsal/documents/${encodeURIComponent(name)}${download ? "?download=1" : ""}`;
+function documentUrl({name, url}, download = false) {
+  const path = url || `/rehearsal/documents/${encodeURIComponent(name)}`;
+  return `${path}${download ? "?download=1" : ""}`;
+}
+
+function documentViewButton(name, documents) {
+  const label = name === "architecture.png" ? FILE_LABELS[name] : name;
+  const view = element("button", `Ver ${label}`, "insumo-view");
+  view.type = "button";
+  view.addEventListener("click", () => openPreview(name, documents));
+  return view;
 }
 
 function renderAttachments(documents) {
@@ -1011,12 +1318,12 @@ function renderAttachments(documents) {
     const kind = doc.name.endsWith(".html") ? "HTML" : doc.name.endsWith(".md") ? "MD" : "PDF";
     const icon = element("span", kind, `file-icon file-${kind.toLowerCase()}`);
     const info = element("div", "", "attachment-info");
-    info.append(element("strong", FILE_LABELS[doc.name] || doc.name), element("small", [doc.name, fileSize(doc.size)].filter(Boolean).join(" · ")));
+    info.append(element("strong", FILE_LABELS[doc.name] || doc.name), element("small", [doc.name, fileSize(doc.size)].filter(Boolean).join(", ")));
     const view = element("button", "Ver", "attachment-action");
     view.type = "button";
     view.addEventListener("click", () => openPreview(doc.name, documents));
     const download = element("a", "", "attachment-action icon-only");
-    download.href = documentUrl(doc.name, true);
+    download.href = documentUrl(doc, true);
     download.setAttribute("download", doc.name);
     download.setAttribute("aria-label", `Descargar ${doc.name}`);
     download.title = "Descargar";
@@ -1028,10 +1335,59 @@ function renderAttachments(documents) {
 
 const preview = document.getElementById("preview");
 const previewFrame = document.getElementById("preview-frame");
+const previewCode = document.getElementById("preview-code");
+const previewImage = document.getElementById("preview-image");
+const previewStatus = document.getElementById("preview-status");
+const previewZoom = document.getElementById("preview-zoom");
+const previewContent = previewImage.parentElement;
 const previewPrevious = document.getElementById("preview-previous");
 const previewNext = document.getElementById("preview-next");
 let previewDocuments = [];
 let previewIndex = 0;
+let previewRequest;
+
+async function loadArchitecturePreview(doc, image) {
+  previewRequest = new AbortController();
+  const {signal} = previewRequest;
+  previewStatus.textContent = "Cargando vista previa…";
+  previewStatus.hidden = false;
+  try {
+    const response = await fetch(documentUrl(doc), {signal});
+    if (!response.ok) throw new Error();
+    const contents = image ? await response.blob() : await response.text();
+    if (signal.aborted) return;
+    if (image) {
+      previewImage.src = URL.createObjectURL(contents);
+      await previewImage.decode();
+      if (signal.aborted) return;
+      previewImage.hidden = false;
+      previewZoom.hidden = false;
+    } else {
+      previewCode.firstElementChild.textContent = contents;
+      previewCode.hidden = false;
+      previewCode.scrollTo(0, 0);
+    }
+    previewStatus.hidden = true;
+  } catch {
+    if (!signal.aborted) previewStatus.textContent = "No se pudo cargar la vista previa.";
+  }
+}
+
+function clearPreview() {
+  previewRequest?.abort();
+  previewFrame.removeAttribute("src");
+  previewCode.firstElementChild.textContent = "";
+  if (previewImage.hasAttribute("src")) {
+    URL.revokeObjectURL(previewImage.src);
+    previewImage.removeAttribute("src");
+  }
+  previewImage.hidden = true;
+  previewCode.hidden = true;
+  previewStatus.hidden = true;
+  previewZoom.hidden = true;
+  previewZoom.setAttribute("aria-pressed", "false");
+  delete previewContent.dataset.zoomed;
+}
 
 function showPreview(index) {
   const doc = previewDocuments[index];
@@ -1039,11 +1395,24 @@ function showPreview(index) {
   previewIndex = index;
   const label = FILE_LABELS[doc.name] || doc.name;
   document.getElementById("preview-title").textContent = label;
-  previewFrame.title = label;
-  previewFrame.src = documentUrl(doc.name);
+  clearPreview();
+  const image = doc.name === "architecture.png";
+  const code = doc.name === "architecture.aws-dac.yaml" || doc.name === "architecture.mmd"
+    || /\.(json|csv|tf|tfvars|hcl|log|txt|sarif)$/.test(doc.name);
+  const binary = doc.name.endsWith(".xlsx");
+  previewFrame.hidden = image || code || binary;
+  if (binary) {
+    previewStatus.textContent = "El Excel no tiene vista previa: usa Descargar.";
+    previewStatus.hidden = false;
+  } else if (image || code) {
+    loadArchitecturePreview(doc, image);
+  } else {
+    previewFrame.title = label;
+    previewFrame.src = documentUrl(doc);
+  }
   const download = document.getElementById("preview-download");
-  download.href = documentUrl(doc.name, true);
-  download.setAttribute("download", doc.name);
+  download.href = documentUrl(doc, true);
+  download.setAttribute("download", doc.name.split("/").at(-1));
   document.getElementById("preview-position").textContent = `${index + 1} de ${previewDocuments.length}`;
   const focused = document.activeElement;
   previewPrevious.disabled = index === 0;
@@ -1062,10 +1431,15 @@ function openPreview(name, documents) {
 
 previewPrevious.addEventListener("click", () => showPreview(previewIndex - 1));
 previewNext.addEventListener("click", () => showPreview(previewIndex + 1));
+previewZoom.addEventListener("click", () => {
+  const zoomed = previewZoom.getAttribute("aria-pressed") !== "true";
+  previewZoom.setAttribute("aria-pressed", zoomed);
+  previewContent.dataset.zoomed = zoomed;
+});
 document.getElementById("preview-close").addEventListener("click", () => preview.close());
 preview.addEventListener("click", (event) => { if (event.target === preview) preview.close(); });
 preview.addEventListener("close", () => {
-  previewFrame.src = "about:blank";
+  clearPreview();
   previewDocuments = [];
 });
 
@@ -1139,10 +1513,7 @@ function renderInsumos(state) {
     const body = element("div", "", "insumo-body");
     body.append(element("strong", FILE_LABELS[name] || name));
     if (doc) {
-      const view = element("button", `Ver ${name}`, "insumo-view");
-      view.type = "button";
-      view.addEventListener("click", () => openPreview(doc.name, state.documents));
-      body.append(view);
+      body.append(documentViewButton(name, state.documents));
     } else {
       body.append(element("small", ready ? "Publicando…" : "Generando…"));
     }

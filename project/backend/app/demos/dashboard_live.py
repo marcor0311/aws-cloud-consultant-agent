@@ -4,23 +4,39 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 from uuid import uuid4
 
 from mcp.client import Client
 
 from app.architecture.codex_runner import CodexArchitect
+from app.architecture.diagram_layout import arrange_saved_awsdac, clean_diagram_text
 from app.architecture.mcp_server import create_server as architecture_server
 from app.architecture.mcp_server import create_service as architecture_service
 from app.architecture.models import ARCHITECT_DELIVERABLES
 from app.bootstrap import create_opening_runtime
 from app.core.config import PROJECT_DIR
+from app.delivery.closure import REPORT_DELIVERABLES, ProjectClosure
+from app.delivery.engineering_models import ENGINEERING_DELIVERABLES
+from app.delivery.engineering_runner import CodexEngineer
 from app.demos.dashboard_flow import BOARD_MEMBERS, DashboardFlow, connect_calendar, yes
+from app.finops.codex_runner import CodexFinOps
+from app.finops.mcp_server import create_server as finops_server
+from app.finops.mcp_server import create_service as finops_service
+from app.finops.models import FINOPS_DELIVERABLES
 from app.integrations.ai.local_schedule import LocalReplyWriter
 from app.project_opening.board import result_for
 from app.project_opening.mcp import create_server as opening_server
 
 DEMO_THREAD = "dashboard-live:demo"
+# What the architect's "no" asks for: a design built only from catalog baselines.
+ARCHITECT_CORRECTION = (
+    "El arquitecto no aprobó la propuesta. Rehaz el diseño usando exclusivamente "
+    "módulos y perfiles baseline del catálogo: cada recurso debe tener su baseline "
+    "real y missing_baselines debe quedar vacío. Lo que no tenga baseline va a "
+    "open_questions, sin incluirlo en recursos, topología ni costos."
+)
 PROJECT_KIND = "dashboard_project"
 ACTIVE_KEY = "dashboard:active-project"
 # The consultant's account belongs to one holding; projects are for its subsidiaries.
@@ -94,13 +110,16 @@ class LiveDashboardFlow(DashboardFlow):
         sessions.callback(opening.close)
         self.opening = sessions.enter_context(
             portal.wrap_async_context_manager(
-                Client(opening_server(opening.service, conversation=opening.conversation),
-                       mode="legacy")
+                Client(
+                    opening_server(opening.service, conversation=opening.conversation),
+                    mode="legacy",
+                )
             )
         )
         # Agent 3: its MCP for state and decisions, and its Codex session for the work.
         database = os.getenv("WORKFLOW_DATABASE_URL", "")
         design, design_resources = architecture_service(database_url=database)
+        self.architecture_design = design
         sessions.callback(design_resources.close)
         self.architecture = sessions.enter_context(
             portal.wrap_async_context_manager(
@@ -108,8 +127,71 @@ class LiveDashboardFlow(DashboardFlow):
             )
         )
         self.architect = CodexArchitect(
-            self.store, PROJECT_DIR / "data" / "architecture-workspaces", database
+            self.store,
+            PROJECT_DIR / "data" / "architecture-workspaces",
+            database,
+            design,
         )
+        # Agent 4: same pattern; it starts once Architecture approves a revision.
+        cost, cost_resources = finops_service(database_url=database)
+        self.finops_costs = cost
+        sessions.callback(cost_resources.close)
+        self.finops = sessions.enter_context(
+            portal.wrap_async_context_manager(
+                Client(finops_server(cost), mode="legacy")
+            )
+        )
+        self.finops_agent = CodexFinOps(
+            self.store,
+            PROJECT_DIR / "data" / "finops-workspaces",
+            database,
+            cost,
+            data_dir=cost.output_dir.parent,
+        )
+        # Agents 5 and 6 need PostgreSQL and their operators; without them the
+        # dashboard still runs and says what is missing.
+        self.engineering = self.engineer = self.engineering_publication = None
+        self.engineering_error = self.closure_error = None
+        try:
+            from app.bootstrap import create_engineering_runtime
+
+            engineering = create_engineering_runtime(
+                database,
+                PROJECT_DIR
+                / os.getenv(
+                    "ENGINEERING_ARTIFACTS_DIR", "generated/engineering-inputs"
+                ),
+                os.getenv("ENGINEERING_OPERATOR", ""),
+                checkpoint_url=os.getenv("WORKFLOW_CHECKPOINT_URL") or None,
+            )
+            sessions.callback(engineering.close)
+            self.engineering = engineering.service
+            self.engineering_publication = engineering.publication
+            self.engineer = CodexEngineer(
+                self.store,
+                PROJECT_DIR / "data" / "engineering-workspaces",
+                database,
+                engineering.service,
+            )
+        except Exception as error:
+            self.engineering_error = f"Ingeniería no está configurada: {error}"
+        self.closure = None
+        try:
+            from app.bootstrap import create_report_runtime
+            from app.delivery.review import configured_manager
+
+            report = create_report_runtime(
+                os.environ["DELIVERY_DATABASE_URL"],
+                database,
+                configured_manager(),
+                checkpoint_url=os.getenv("WORKFLOW_CHECKPOINT_URL") or None,
+            )
+            sessions.callback(report.close)
+            self.closure = ProjectClosure(
+                report.repository, report.service, report.operator
+            )
+        except Exception as error:
+            self.closure_error = f"El informe ejecutivo no está configurado: {error}"
         # One stable thread: restarting the server resumes the same demo from PostgreSQL.
         # Each named project has its own chat thread; the active one survives restarts.
         self.config = {"configurable": {"thread_id": self._active_project()["thread"]}}
@@ -132,7 +214,6 @@ class LiveDashboardFlow(DashboardFlow):
         self.resume()
         if case_id:
             self.runtime.open_preparation(case_id)
-            resumed = self.graph.get_state(self.config).values
             update = {"stage": "meeting", "case_id": case_id}
             self.graph.update_state(self.config, update, as_node="meeting")
 
@@ -235,7 +316,30 @@ class LiveDashboardFlow(DashboardFlow):
                     "sample": bool(project.get("sample")),
                 }
             )
+        self._sync_registry(rows)
         return rows
+
+    def _sync_registry(self, rows):
+        """The case registry starts with calendar placeholders; give it the names
+        Marco configured so every agent reads the real company and project."""
+        registry = {p["case_id"]: p for p in self.store.project_list(None)}
+        for row in rows:
+            entry = registry.get(row["case_id"])
+            if (
+                entry
+                and row["name"]
+                and row["company"]
+                and (entry["title"], entry["company"]) != (row["name"], row["company"])
+            ):
+                self.store.register_project(
+                    entry["case_id"],
+                    entry["project_id"],
+                    row["name"],
+                    row["company"],
+                    entry["manager_id"],
+                    opened_at=entry["opened_at"],
+                    is_fictitious=bool(entry["is_fictitious"]),
+                )
 
     def _account_company(self):
         """Marco's company is account-wide: every project shares it."""
@@ -349,9 +453,15 @@ class LiveDashboardFlow(DashboardFlow):
                     return
                 try:
                     session.finish({k: v[0] for k, v in parse_qs(query.query).items()})
-                    page, code = "Cuenta de ChatGPT conectada. Ya puedes volver al dashboard.", 200
+                    page, code = (
+                        "Cuenta de ChatGPT conectada. Ya puedes volver al dashboard.",
+                        200,
+                    )
                 except Exception:
-                    page, code = "No se pudo conectar la cuenta. Vuelve a intentarlo.", 400
+                    page, code = (
+                        "No se pudo conectar la cuenta. Vuelve a intentarlo.",
+                        400,
+                    )
                 server.done = True
                 self.send_response(code)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -387,7 +497,9 @@ class LiveDashboardFlow(DashboardFlow):
         if not case_id or not self.store.get(f"transcript:{case_id}"):
             raise ValueError("Primero hace falta la transcripción de la reunión.")
         if not self.chatgpt()["connected"]:
-            raise ValueError("Conecta tu cuenta de ChatGPT para generar los documentos.")
+            raise ValueError(
+                "Conecta tu cuenta de ChatGPT para generar los documentos."
+            )
         self.store.put(
             f"inference-grant:{case_id}",
             "inference_grant",
@@ -410,13 +522,24 @@ class LiveDashboardFlow(DashboardFlow):
         if waiting_ai and status != "processing":
             grant = self.store.get(f"inference-grant:{self._case_id()}") or {}
             if grant and not grant.get("used"):
-                return {"state": "pending", "title": "Generación pendiente",
-                        "detail": "Iniciando la generación…"}
+                return {
+                    "state": "pending",
+                    "title": "Generación pendiente",
+                    "detail": "Iniciando la generación…",
+                }
             if self.chatgpt()["connected"]:
-                return {"state": "pending", "title": "Generación pendiente",
-                        "detail": "Lista para generar.", "action": "generate"}
-            return {"state": "pending", "title": "Generación pendiente",
-                    "detail": "Conecta tu cuenta de ChatGPT.", "action": "connect"}
+                return {
+                    "state": "pending",
+                    "title": "Generación pendiente",
+                    "detail": "Lista para generar.",
+                    "action": "generate",
+                }
+            return {
+                "state": "pending",
+                "title": "Generación pendiente",
+                "detail": "Conecta tu cuenta de ChatGPT.",
+                "action": "connect",
+            }
         if status == "processing":
             return {
                 "state": "generating",
@@ -471,9 +594,13 @@ class LiveDashboardFlow(DashboardFlow):
             {
                 "history": [
                     {"author": "Tú", "text": text},
-                    {"author": "Agente 2: Apertura"
-                     if state.get("stage") in {"board", "direction"} or state.get("outcome")
-                     else "Agente 1: Engagement", "text": state["reply"]},
+                    {
+                        "author": "Agente 2: Apertura"
+                        if state.get("stage") in {"board", "direction"}
+                        or state.get("outcome")
+                        else "Agente 1: Engagement",
+                        "text": state["reply"],
+                    },
                 ]
             },
             as_node="identify",
@@ -507,11 +634,14 @@ class LiveDashboardFlow(DashboardFlow):
             # Captions advance with speech: ~150 words per minute plus a short pause.
             at += timedelta(seconds=max(3, len(said.split()) * 0.4 + 1.5))
         ended = at + timedelta(seconds=20)
-        iso = lambda value: (
-            value.astimezone(timezone.utc)
-            .isoformat(timespec="seconds")
-            .replace("+00:00", "Z")
-        )
+
+        def iso(value: datetime) -> str:
+            return (
+                value.astimezone(timezone.utc)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+            )
+
         capture_id = str(uuid4())
         meet_url = state.get("meet_url") or (
             f"https://meet.google.com/{meeting['meet_code']}"
@@ -560,6 +690,8 @@ class LiveDashboardFlow(DashboardFlow):
         return self.snapshot()
 
     def snapshot(self):
+        # Sync names first: Agent 2 reads the registry when it opens a session.
+        projects = self.projects()
         state = self.graph.get_state(self.config).values
         stage = state.get("stage", "identify")
         case_id = state.get("case_id")
@@ -637,7 +769,7 @@ class LiveDashboardFlow(DashboardFlow):
             "confirmation": None,
             "outcome": None,
             "history": state.get("history", []),
-            "projects": self.projects(),
+            "projects": projects,
             **(
                 {"process_stage": 7, "process_status": "completed"}
                 if (self._current_project() or {}).get("sample")
@@ -655,7 +787,9 @@ class LiveDashboardFlow(DashboardFlow):
                 else None
             ),
             "chatgpt": self.chatgpt(),
-            "progress": (self.store.get(f"generation-progress:{case_id}") if case_id else None),
+            "progress": (
+                self.store.get(f"generation-progress:{case_id}") if case_id else None
+            ),
             "has_transcript": bool(case_id and self.store.get(f"transcript:{case_id}")),
             **opening,
             **(self._meeting_room(state) if opening else {}),
@@ -666,11 +800,20 @@ class LiveDashboardFlow(DashboardFlow):
         """Agent 2 runs the board meeting: Agent 1's files and chat stay behind."""
         history = state.get("history", [])
         last = max(
-            (i for i, item in enumerate(history) if item["author"].startswith("Agente 1")),
+            (
+                i
+                for i, item in enumerate(history)
+                if item["author"].startswith("Agente 1")
+            ),
             default=-1,
         )
-        return {"documents": [], "package": None, "preparation": None,
-                "has_transcript": False, "history": history[last + 1:]}
+        return {
+            "documents": [],
+            "package": None,
+            "preparation": None,
+            "has_transcript": False,
+            "history": history[last + 1 :],
+        }
 
     def trace(self, title, status, detail=""):
         if self.activity:
@@ -716,8 +859,12 @@ class LiveDashboardFlow(DashboardFlow):
     # Slack would) and relays answers. Queue, budget, architect, repository and issue
     # are decided and executed by Agent 2's guided opening.
 
-    STEPS = {"queue_position": "priority", "budget": "budget",
-             "architect": "architect", "confirm_creation": "confirm"}
+    STEPS = {
+        "queue_position": "priority",
+        "budget": "budget",
+        "architect": "architect",
+        "confirm_creation": "confirm",
+    }
 
     def _direction(self, case_id):
         return self.store.get(f"direction:{case_id}") or {"votes": {}}
@@ -726,36 +873,77 @@ class LiveDashboardFlow(DashboardFlow):
         self.store.put(f"direction:{case_id}", "direction", {**d, "case_id": case_id})
 
     def _board(self, d):
-        return [{"id": key, "name": name, "choice": d["votes"].get(key)}
-                for key, name in BOARD_MEMBERS.items()]
+        return [
+            {"id": key, "name": name, "choice": d["votes"].get(key)}
+            for key, name in BOARD_MEMBERS.items()
+        ]
 
     def _direction_view(self, case_id):
         d = self._direction(case_id)
-        view = {"board": self._board(d), "process_stage": 2, "architects": [],
-                "confirmation": None, "outcome": None, "queue": [],
-                "opening_error": None, "architecture_issue": None}
+        view = {
+            "board": self._board(d),
+            "process_stage": 2,
+            "architects": [],
+            "confirmation": None,
+            "outcome": None,
+            "queue": [],
+            "opening_error": None,
+            "architecture_issue": None,
+        }
         if not d.get("session") and d.get("step") == "done":
             # The earlier dashboard copy faked this handoff: hand it to Agent 2 for real.
             d = self._reopen_with_agent(case_id, d)
         if not d.get("session"):
-            return {**view, "stage": "board", "opening_step": "board",
-                    "reply": f"La junta directiva debe votar: {len(d['votes'])} de "
-                             f"{len(BOARD_MEMBERS)} votos. Se requieren todos a favor."}
-        result = self.call(self.opening, "consultar_sesion_apertura", sesion_id=d["session"])
+            return {
+                **view,
+                "stage": "board",
+                "opening_step": "board",
+                "reply": f"La junta directiva debe votar: {len(d['votes'])} de "
+                f"{len(BOARD_MEMBERS)} votos. Se requieren todos a favor.",
+            }
+        result = self.call(
+            self.opening, "consultar_sesion_apertura", sesion_id=d["session"]
+        )
         return {**view, **self._agent_view(case_id, result)}
 
     def _reopen_with_agent(self, case_id, legacy):
         started = self.call(self.opening, "iniciar_apertura_guiada")
         d = {"votes": legacy["votes"], "session": started["session_id"]}
-        self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
-                  respuesta=case_id)
-        self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
-                  respuesta="sí")
+        self.call(
+            self.opening,
+            "responder_apertura_guiada",
+            sesion_id=d["session"],
+            respuesta=case_id,
+        )
+        self.call(
+            self.opening,
+            "responder_apertura_guiada",
+            sesion_id=d["session"],
+            respuesta="sí",
+        )
         if legacy.get("priority"):
-            self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
-                      respuesta=str(legacy["priority"]))
+            self.call(
+                self.opening,
+                "responder_apertura_guiada",
+                sesion_id=d["session"],
+                respuesta=str(legacy["priority"]),
+            )
         self._save_direction(case_id, d)
         return d
+
+    def _with_architect_name(self, summary):
+        """The summary carries the GitHub login; the card shows the person."""
+        if not summary or not summary.get("architect"):
+            return summary
+        name = next(
+            (
+                a["name"]
+                for a in self.store.architects()
+                if a["github_login"] == summary["architect"]
+            ),
+            None,
+        )
+        return {**summary, "architect_name": name}
 
     def _agent_view(self, case_id, result):
         status = result["status"]
@@ -763,94 +951,592 @@ class LiveDashboardFlow(DashboardFlow):
             step = self.STEPS.get(result.get("field"), result.get("field"))
             extra = {}
             if step == "priority":
-                extra["queue"] = [item.get("title") or item["case_id"][:8]
-                                  for item in self.call(self.opening, "consultar_cola_proyectos")]
+                extra["queue"] = [
+                    item.get("title") or item["case_id"][:8]
+                    for item in self.call(self.opening, "consultar_cola_proyectos")
+                ]
             if step == "architect":
-                extra["architects"] = [{"login": a["github_login"], "name": a["name"]}
-                                       for a in self.store.architects()]
-            return {**extra, "stage": "direction", "opening_step": step,
-                    "opening_error": result.get("error"),
-                    "confirmation": result.get("summary"),
-                    "reply": "\n".join(filter(None, [result.get("error"), result["question"]]))}
+                extra["architects"] = [
+                    {"login": a["github_login"], "name": a["name"]}
+                    for a in self.store.architects()
+                ]
+            return {
+                **extra,
+                "stage": "direction",
+                "opening_step": step,
+                "opening_error": result.get("error"),
+                "confirmation": self._with_architect_name(result.get("summary")),
+                "reply": "\n".join(
+                    filter(None, [result.get("error"), result["question"]])
+                ),
+            }
         if status == "step_pending":
-            return {"stage": "direction", "opening_step": "pending",
-                    "reply": result["next_action"]}
+            return {
+                "stage": "direction",
+                "opening_step": "pending",
+                "reply": result["next_action"],
+            }
         if status == "rejected":
-            return {"stage": "completed", "outcome": "rejected", "opening_step": "rejected",
-                    "reply": "Dirección no aprobó el proyecto. El agente 2 registró el "
-                             "rechazo y el Engagement Manager se encarga."}
+            return {
+                "stage": "completed",
+                "outcome": "rejected",
+                "opening_step": "rejected",
+                "reply": "Dirección no aprobó el proyecto. El agente 2 registró el "
+                "rechazo y el Engagement Manager se encarga.",
+            }
         if status == "cancelled":
-            return {"stage": "completed", "outcome": "cancelled", "opening_step": "cancelled",
-                    "reply": "Se canceló la apertura."}
+            return {
+                "stage": "completed",
+                "outcome": "cancelled",
+                "opening_step": "cancelled",
+                "reply": "Se canceló la apertura.",
+            }
         record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
         issue = record.get("issue") or {}
         if record.get("status") != "delivered":
-            return {"stage": "direction", "opening_step": "pending",
-                    "reply": f"El agente 2 está abriendo el proyecto ({record.get('status')})."}
-        return {"stage": "completed", "outcome": "delivered", "process_stage": 3,
-                "opening_step": "done", "architecture_issue": issue, "board": None,
-                **self._architecture_view(case_id, issue, record)}
+            return {
+                "stage": "direction",
+                "opening_step": "pending",
+                "reply": f"El agente 2 está abriendo el proyecto ({record.get('status')}).",
+            }
+        return {
+            "stage": "completed",
+            "outcome": "delivered",
+            "process_stage": 3,
+            "opening_step": "done",
+            "architecture_issue": issue,
+            "board": None,
+            **self._architecture_view(case_id, issue, record),
+            **self._later_stages(case_id, record),
+        }
 
     def _architecture_view(self, case_id, issue, record):
         """After the handoff Agent 3 works on its own; the architect only decides."""
         run = self.architect.status(case_id)
         if not run and issue:
-            handoff = self.call(self.opening, "obtener_handoff_arquitectura",
-                                expediente_id=case_id)
-            run = self.architect.start(case_id, record["repository"]["full_name"],
-                                       issue["url"], handoff)
+            run = self._start_architecture(case_id, issue, record)
         try:
-            design = self.call(self.architecture, "consultar_arquitectura",
-                               expediente_id=case_id)["state"]
+            design = self.call(
+                self.architecture, "consultar_arquitectura", expediente_id=case_id
+            )["state"]
         except Exception:
             design = {}
-        documents = set(design.get("documents") or {})
+        documents = design.get("documents") or {}
         running = (run or {}).get("status") == "running"
-
-        def produced(files):
-            return any(name in documents or (name.endswith("*.json") and any(
-                doc.startswith(name.split("*")[0]) for doc in documents)) for name in files)
+        failed = (run or {}).get("status") == "failed"
+        document_names = sorted(documents)
+        if (
+            "architecture.aws-dac.yaml" in documents
+            and "architecture.png" not in documents
+        ):
+            document_names.append("architecture.png")
+        deliverables = []
+        for item in ARCHITECT_DELIVERABLES:
+            available = [
+                name
+                for pattern in item["files"]
+                for name in document_names
+                if fnmatchcase(name, pattern)
+            ]
+            deliverables.append(
+                {
+                    **item,
+                    "available_files": available,
+                    "status": "done"
+                    if available
+                    else "running"
+                    if running
+                    else "pending",
+                }
+            )
 
         status = design.get("status")
         if not issue:
-            detail = "No hay issue de Arquitectura real; reabre el proyecto con el agente 2."
+            detail = (
+                "No hay issue de Arquitectura real; reabre el proyecto con el agente 2."
+            )
         elif running:
-            detail = f"Codex ({run['model']}, {run['effort']}) está generando el diseño."
-        elif (run or {}).get("status") == "failed":
-            detail = f"La generación falló: {run.get('error')}"
+            detail = (
+                f"Codex ({run['model']}, {run['effort']}) está generando el diseño."
+            )
         elif status == "awaiting_review":
             detail = "Diseño listo para la decisión del arquitecto."
+        elif failed:
+            detail = self.architect.failure_message(run)
         else:
             detail = f"Estado del diseño: {status or 'sin iniciar'}."
         return {
             "architecture": {
                 "issue": issue,
                 "status": detail,
-                "deliverables": [
-                    {**item, "status": "done" if produced(item["files"])
-                     else "running" if running else "pending"}
-                    for item in ARCHITECT_DELIVERABLES
-                ],
-                "decision": {"revision": design["revision"],
-                             "artifact_sha256": design["artifact_sha256"],
-                             "architect": (record or {}).get("architect")}
-                if status == "awaiting_review" else None,
+                "running": running,
+                "failed": failed and status != "awaiting_review",
+                "can_retry": bool(
+                    failed and issue and status in (None, "changes_requested")
+                ),
+                "case_id": case_id,
+                "revision": design.get("revision"),
+                "document_names": document_names,
+                "deliverables": deliverables,
+                "decision": {
+                    "revision": design["revision"],
+                    "artifact_sha256": design["artifact_sha256"],
+                    "architect": (record or {}).get("architect"),
+                }
+                if status == "awaiting_review"
+                else None,
                 "decided": design.get("decision"),
             },
             "reply": "",
         }
+
+    def _finops_view(self, case_id, record):
+        """Once Architecture approves, Agent 4 estimates on its own; FinOps decides."""
+        try:
+            design = self.call(
+                self.architecture, "consultar_arquitectura", expediente_id=case_id
+            )["state"]
+        except Exception:
+            return {}
+        run = self.finops_agent.status(case_id)
+        if design.get("status") != "ready_for_finops" and not run:
+            return {}
+        revision = design["revision"]
+        if not run or (run["revision"] != revision and run["status"] != "running"):
+            run = self.finops_agent.start(
+                case_id,
+                record["repository"]["full_name"],
+                revision,
+                design["artifact_sha256"],
+            )
+        revision = run["revision"]
+        running = run["status"] == "running"
+        failed = run["status"] == "failed"
+        document_names = sorted(self.finops_costs.documents(case_id, revision))
+        deliverables = []
+        for item in FINOPS_DELIVERABLES:
+            available = [
+                name
+                for pattern in item["files"]
+                for name in document_names
+                if fnmatchcase(name, pattern)
+            ]
+            deliverables.append(
+                {
+                    **item,
+                    "available_files": available,
+                    "status": "done"
+                    if available
+                    else "running"
+                    if running
+                    else "pending",
+                }
+            )
+        try:
+            analysis = self.finops_costs.result(case_id, revision)["analysis"]
+        except ValueError:
+            analysis = None
+        decided = self.finops_costs.current_decision(case_id, revision)
+        if running:
+            detail = (
+                f"Codex ({run['model']}, {run['effort']}) está cotizando la "
+                "arquitectura en AWS Pricing Calculator."
+            )
+        elif failed:
+            detail = self.finops_agent.failure_message(run)
+        elif decided:
+            detail = (
+                "Estimación aprobada por FinOps."
+                if decided["decision"] == "approved"
+                else "FinOps devolvió la estimación a Arquitectura."
+            )
+        else:
+            detail = "Estimación lista para la decisión del FinOps Analyst."
+        budget = None
+        if analysis:
+            comparison = analysis["budget_comparison"]
+            budget = {
+                "currency": analysis["currency"],
+                "monthly": analysis["verified_monthly_subtotal"],
+                "monthly_budget": comparison.get("monthly_budget"),
+                "result": analysis["budget_result"],
+                "status": analysis["operational_status"],
+                "coverage": analysis["coverage"]["resource_coverage_percent"],
+                "pending": analysis["coverage"]["pending_resources"],
+            }
+        return {
+            "finops": {
+                "status": detail,
+                "running": running,
+                "failed": failed,
+                "can_retry": failed,
+                "case_id": case_id,
+                "revision": revision,
+                "document_names": document_names,
+                "deliverables": deliverables,
+                "budget": budget,
+                "decision": {
+                    "revision": revision,
+                    "analyst": self._finops_analyst(record),
+                    "can_approve": bool(
+                        analysis
+                        and analysis["operational_status"] == "ready_for_decision"
+                        and analysis["coverage"]["complete"]
+                        and analysis["budget_result"] in ("within_budget", "near_limit")
+                    ),
+                }
+                if analysis and not decided and not running
+                else None,
+                "decided": decided and decided["decision"],
+            }
+        }
+
+    def _later_stages(self, case_id, record):
+        view = self._finops_view(case_id, record)
+        finops = view.get("finops")
+        if not finops or finops.get("decided") != "approved":
+            return view
+        engineering = self._engineering_view(case_id, record, finops["revision"])
+        view.update(engineering)
+        if (engineering.get("engineering") or {}).get("decided") == "approved":
+            view.update(self._report_view(case_id))
+        return view
+
+    @staticmethod
+    def _deliverables(groups, names, running):
+        result = []
+        for item in groups:
+            available = [
+                n for pattern in item["files"] for n in names if fnmatchcase(n, pattern)
+            ]
+            result.append(
+                {
+                    **item,
+                    "available_files": list(dict.fromkeys(available)),
+                    "status": "done"
+                    if available
+                    else "running"
+                    if running
+                    else "pending",
+                }
+            )
+        return result
+
+    def _engineering_view(self, case_id, record, revision):
+        """Once FinOps approves, Agent 5 implements on its own; the architect decides."""
+        if not self.engineering:
+            return {
+                "engineering": {
+                    "status": self.engineering_error,
+                    "failed": True,
+                    "case_id": case_id,
+                    "revision": revision,
+                    "deliverables": [],
+                    "document_names": [],
+                }
+            }
+        run = self.engineer.status(case_id)
+        if not run:
+            run = self.engineer.start(
+                case_id, record["repository"]["full_name"], revision
+            )
+        running = run["status"] == "running"
+        failed = run["status"] == "failed"
+        intake = self.engineering.case_intake(case_id)
+        bundle = self.engineering.get(intake["intake_id"]) if intake else None
+        names = (
+            sorted(self.engineering.documents(intake["intake_id"])) if intake else []
+        )
+        runs = (bundle or {}).get("evidence", [])
+        publication = (bundle or {}).get("publication")
+        release = (bundle or {}).get("release")
+        checks = {}
+        if runs:
+            checks["local"] = runs[0]["reported_status"]
+            checks["commit"] = runs[-1]["evidence"]["implementation_commit"]
+        if len(runs) > 1:
+            checks["ci"] = runs[-1]["reported_status"]
+        elif publication:
+            checks["ci"] = "pending"
+        if publication:
+            pull = publication["pull_request"]
+            checks["pr"] = {
+                "number": pull["number"],
+                "url": pull["url"],
+                "state": "merged" if release else "open",
+            }
+        passed = sum(r["reported_status"] == "passed" for r in runs) >= 2
+        if running:
+            detail = (
+                f"Codex ({run['model']}, {run['effort']}) está implementando "
+                "Terraform y validándolo en el emulador AWS."
+            )
+        elif release:
+            detail = "Entrega técnica aprobada e integrada."
+        elif run["status"] == "changes_requested":
+            detail = f"El arquitecto pidió cambios: {run['error']}"
+        elif failed:
+            detail = self.engineer.failure_message(run)
+        else:
+            detail = "Entrega técnica lista para la decisión del arquitecto."
+        return {
+            "engineering": {
+                "status": detail,
+                "running": running,
+                "failed": failed,
+                "can_retry": failed or run["status"] == "changes_requested",
+                "case_id": case_id,
+                "revision": revision,
+                "intake_id": intake and intake["intake_id"],
+                "document_names": names,
+                "deliverables": self._deliverables(
+                    ENGINEERING_DELIVERABLES, names, running
+                ),
+                "checks": checks,
+                "decision": {
+                    "revision": revision,
+                    "architect": record.get("architect"),
+                    "can_approve": passed,
+                }
+                if publication and not release and run["status"] == "done"
+                else None,
+                "decided": "approved" if release else None,
+            }
+        }
+
+    def retry_engineering(self, case_id):
+        engineering = self.snapshot().get("engineering") or {}
+        if not engineering.get("can_retry") or not self.engineer:
+            raise ValueError("La implementación no se puede reintentar ahora.")
+        run = self.engineer.status(case_id)
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        self.engineer.start(
+            case_id,
+            record["repository"]["full_name"],
+            run["revision"],
+            feedback=(run.get("error") or "")
+            if run["status"] == "changes_requested"
+            else "",
+        )
+        return self.snapshot()
+
+    def engineering_decision(self, approve):
+        snapshot = self.snapshot()
+        engineering = snapshot.get("engineering") or {}
+        if not engineering.get("decision"):
+            raise ValueError("La entrega técnica todavía no está lista para decidir.")
+        if approve:
+            # GitHub verifies the architect's exact review before integrating.
+            self.engineering_publication.integrate_reviewed(engineering["intake_id"])
+        else:
+            self.engineer.reject(
+                snapshot["case_id"], "El arquitecto no aprobó la entrega técnica."
+            )
+        return self.snapshot()
+
+    def engineering_documents(self, case_id, revision):
+        if case_id != self._case_id() or not self.engineering:
+            return {}
+        intake = self.engineering.case_intake(case_id)
+        return self.engineering.documents(intake["intake_id"]) if intake else {}
+
+    def _report_view(self, case_id):
+        """Agent 6 builds the report itself; the Engagement Manager approves and closes."""
+        intake = self.engineering.case_intake(case_id)
+        base = {
+            "case_id": case_id,
+            "revision": 1,
+            "deliverables": [],
+            "document_names": [],
+        }
+        if not self.closure:
+            return {"report": {**base, "status": self.closure_error, "failed": True}}
+        try:
+            self.closure.generate(case_id, intake["intake_id"])
+            view = self.closure.view(case_id, intake["intake_id"])
+        except Exception as error:
+            return {
+                "report": {
+                    **base,
+                    "status": f"No se pudo generar el informe: {error}",
+                    "failed": True,
+                    "can_retry": True,
+                }
+            }
+        names = sorted(self.closure.documents(case_id, intake["intake_id"]))
+        status = view["status"]
+        presented = view["presentation"]
+        detail = {
+            "draft": "Informe listo para la decisión del Engagement Manager.",
+            "changes_requested": "Se solicitaron ajustes al informe.",
+            "approved": "Informe aprobado. Falta registrar la presentación a dirección.",
+            "closed": "Proyecto cerrado.",
+        }[status]
+        if view["partial"]:
+            detail += " Pendiente: " + "; ".join(view["blockers"])
+        return {
+            "report": {
+                **base,
+                "revision": view["version"],
+                "status": detail,
+                "document_names": names,
+                "deliverables": self._deliverables(REPORT_DELIVERABLES, names, False),
+                "partial": view["partial"],
+                "metrics": view["metrics"],
+                "decision": {
+                    "revision": view["version"],
+                    "manager": self.closure.review.operator,
+                    "can_approve": True,
+                }
+                if status == "draft"
+                else None,
+                "presentation_pending": status == "approved" and not view["partial"],
+                "closed": {
+                    "date": presented["presented_at"][:10],
+                    "audience": presented["audience"],
+                }
+                if presented
+                else None,
+            }
+        }
+
+    def _report_intake(self):
+        case_id = self._case_id()
+        intake = self.engineering and self.engineering.case_intake(case_id)
+        if not self.closure or not intake:
+            raise ValueError("El informe ejecutivo no está disponible.")
+        return case_id, intake["intake_id"]
+
+    def report_decision(self, approve):
+        case_id, intake_id = self._report_intake()
+        self.closure.decide(case_id, intake_id, approve)
+        return self.snapshot()
+
+    def report_presentation(self, day, audience):
+        case_id, intake_id = self._report_intake()
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        reference = record["repository"].get("html_url") or (
+            f"https://github.com/{record['repository']['full_name']}"
+        )
+        self.closure.present(case_id, intake_id, day, audience, reference)
+        return self.snapshot()
+
+    def retry_report(self, case_id):
+        return self.snapshot()
+
+    def report_documents(self, case_id, revision):
+        if case_id != self._case_id():
+            return {}
+        try:
+            return self.closure.documents(*self._report_intake())
+        except (ValueError, LookupError):
+            return {}
+
+    @staticmethod
+    def _finops_analyst(record):
+        return (
+            os.getenv("FINOPS_ANALYST_LOGIN")
+            or (record or {}).get("finops")
+            or "finops-analyst"
+        )
+
+    def retry_finops(self, case_id):
+        if self.graph.get_state(self.config).values.get("case_id") != case_id:
+            raise ValueError("El expediente activo cambió. Actualiza el dashboard.")
+        finops = self.snapshot().get("finops") or {}
+        if not finops.get("can_retry"):
+            raise ValueError(
+                "El expediente no tiene una estimación fallida que se pueda reintentar."
+            )
+        run = self.finops_agent.status(case_id)
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        self.finops_agent.start(
+            case_id,
+            record["repository"]["full_name"],
+            run["revision"],
+            run["artifact_sha256"],
+        )
+        return self.snapshot()
+
+    def finops_decision(self, approve):
+        snapshot = self.snapshot()
+        decision = (snapshot.get("finops") or {}).get("decision")
+        if not decision:
+            raise ValueError("La estimación todavía no está lista para decidir.")
+        self.call(
+            self.finops,
+            "registrar_decision_analista",
+            expediente_id=snapshot["case_id"],
+            revision=decision["revision"],
+            aprobar=approve,
+            analista=decision["analyst"],
+        )
+        return self.snapshot()
+
+    def finops_documents(self, case_id, revision):
+        if case_id != self._case_id():
+            return {}
+        return self.finops_costs.documents(case_id, revision)
+
+    def _start_architecture(self, case_id, issue=None, record=None, feedback=""):
+        record = record or self.call(
+            self.opening, "consultar_apertura", expediente_id=case_id
+        )
+        issue = issue or record["issue"]
+        handoff = self.call(
+            self.opening, "obtener_handoff_arquitectura", expediente_id=case_id
+        )
+        return self.architect.start(
+            case_id, record["repository"]["full_name"], issue["url"], handoff, feedback
+        )
+
+    def retry_architecture(self, case_id):
+        if self.graph.get_state(self.config).values.get("case_id") != case_id:
+            raise ValueError("El expediente activo cambió. Actualiza el dashboard.")
+        architecture = self.snapshot().get("architecture") or {}
+        if not architecture.get("can_retry"):
+            raise ValueError(
+                "El expediente no tiene una generación fallida que se pueda reintentar."
+            )
+        run = self.architect.status(case_id) or {}
+        self._start_architecture(case_id, feedback=run.get("feedback") or "")
+        return self.snapshot()
 
     def architecture_decision(self, approve):
         snapshot = self.snapshot()
         decision = (snapshot.get("architecture") or {}).get("decision")
         if not decision:
             raise ValueError("El diseño todavía no está listo para decidir.")
-        self.call(self.architecture, "revisar_arquitectura",
-                  expediente_id=snapshot["case_id"], revision=decision["revision"],
-                  artifact_sha256=decision["artifact_sha256"],
-                  decision="approve" if approve else "revise",
-                  comentarios="" if approve else "El arquitecto no aprobó la propuesta.")
+        self.call(
+            self.architecture,
+            "revisar_arquitectura",
+            expediente_id=snapshot["case_id"],
+            revision=decision["revision"],
+            artifact_sha256=decision["artifact_sha256"],
+            decision="approve" if approve else "revise",
+            comentarios="" if approve else ARCHITECT_CORRECTION,
+        )
+        if not approve:
+            self._start_architecture(snapshot["case_id"], feedback=ARCHITECT_CORRECTION)
         return self.snapshot()
+
+    def architecture_documents(self, case_id, revision):
+        if case_id != self._case_id():
+            return {}
+        artifact = self.store.get(f"architecture-artifact:{case_id}:{revision}") or {}
+        documents = dict(artifact.get("documents", {}))
+        if "architecture.aws-dac.yaml" in documents:
+            documents["architecture.aws-dac.yaml"] = arrange_saved_awsdac(
+                documents["architecture.aws-dac.yaml"]
+            )
+        if "architecture.mmd" in documents:
+            documents["architecture.mmd"] = clean_diagram_text(
+                documents["architecture.mmd"]
+            )
+        return documents
+
+    def architecture_diagram(self, case_id, revision):
+        return self.architecture_design.revision_diagram(case_id, revision)
 
     def vote(self, member, approve):
         snapshot = self.snapshot()
@@ -866,16 +1552,28 @@ class LiveDashboardFlow(DashboardFlow):
             raise ValueError("El voto de ese integrante ya quedó registrado.")
         d["votes"][member] = "approve" if approve else "reject"
         self.trace("Voto de la junta", "done", BOARD_MEMBERS[member])
-        status = result_for({"members": BOARD_MEMBERS, "votes": {
-            k: {"choice": v} for k, v in d["votes"].items()}})
+        status = result_for(
+            {
+                "members": BOARD_MEMBERS,
+                "votes": {k: {"choice": v} for k, v in d["votes"].items()},
+            }
+        )
         if status != "open":
             # The board's outcome is the only thing Agent 2 receives from this interface.
             started = self.call(self.opening, "iniciar_apertura_guiada")
             d["session"] = started["session_id"]
-            self.call(self.opening, "responder_apertura_guiada",
-                      sesion_id=d["session"], respuesta=case_id)
-            self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
-                      respuesta="sí" if status == "approved" else "no")
+            self.call(
+                self.opening,
+                "responder_apertura_guiada",
+                sesion_id=d["session"],
+                respuesta=case_id,
+            )
+            self.call(
+                self.opening,
+                "responder_apertura_guiada",
+                sesion_id=d["session"],
+                respuesta="sí" if status == "approved" else "no",
+            )
         self._save_direction(case_id, d)
         return self.snapshot()
 
@@ -883,12 +1581,18 @@ class LiveDashboardFlow(DashboardFlow):
         d = self._direction(case_id)
         if not d.get("session"):
             raise ValueError("La junta todavía no termina de votar.")
-        current = self.call(self.opening, "consultar_sesion_apertura", sesion_id=d["session"])
+        current = self.call(
+            self.opening, "consultar_sesion_apertura", sesion_id=d["session"]
+        )
         if current["status"] == "step_pending":
             self.call(self.opening, "reanudar_apertura_guiada", sesion_id=d["session"])
         elif current["status"] == "waiting_for_answer":
-            self.call(self.opening, "responder_apertura_guiada",
-                      sesion_id=d["session"], respuesta=text.strip())
+            self.call(
+                self.opening,
+                "responder_apertura_guiada",
+                sesion_id=d["session"],
+                respuesta=text.strip(),
+            )
         else:
             raise ValueError("Esta etapa no recibe mensajes.")
         self.trace("Agente 2", "done", "respuesta enviada por MCP")
@@ -1098,7 +1802,9 @@ class LiveDashboardFlow(DashboardFlow):
         import re as _re
 
         project = self._current_project() or {}
-        slug = _re.sub(r"[^a-z0-9]+", "-", (project.get("name") or "insumos").lower()).strip("-")
+        slug = _re.sub(
+            r"[^a-z0-9]+", "-", (project.get("name") or "insumos").lower()
+        ).strip("-")
         return f"{slug or 'insumos'}-insumos.zip"
 
     def document_bytes(self, name):

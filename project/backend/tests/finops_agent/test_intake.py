@@ -186,7 +186,7 @@ def test_calculator_preparation_preserves_s3_values_and_traceability():
 
     prepared = PricingCalculatorPreparer().prepare(intake)
 
-    assert prepared.status == "partial"
+    assert prepared.status == "ready"
     assert prepared.architecture_sha256 == payload["artifact_sha256"]
     s3 = next(item for item in prepared.resources if item.service_type == "s3")
     assert s3.status == "ready"
@@ -203,12 +203,12 @@ def test_calculator_preparation_preserves_s3_values_and_traceability():
     assert storage.source.source_reference == "REQ-001"
     assert storage.requirement_ids == ["REQ-001"]
     kms = next(item for item in prepared.resources if item.service_type == "kms")
-    assert kms.status == "blocked"
+    assert kms.status == "ready"
     assert kms.dimensions[1].attributes == {"operation_group": "symmetric"}
-    assert all(
-        item.blocking_reason.startswith("unsupported_dimension:kms:")
-        for item in kms.dimensions
-    )
+    assert [item.calculator_parameter for item in kms.dimensions] == [
+        "customer_managed_keys",
+        "api_requests",
+    ]
 
 
 def test_s3_missing_quantity_is_blocked_without_default_value():

@@ -5,9 +5,16 @@ import json
 import subprocess
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.core.architecture_delivery import ArchitectureProjectDelivery
 
@@ -258,7 +265,9 @@ class ArchitectureIssueSnapshot(RepositoryContract):
     number: int = Field(ge=1)
     url: str = Field(pattern=r"^https://github\.com/[^/]+/[^/]+/issues/[0-9]+$")
     title: str = Field(min_length=1, max_length=500)
-    body: str = Field(min_length=1, max_length=100000)
+    body: Annotated[
+        str, StringConstraints(strip_whitespace=False, min_length=1, max_length=100000)
+    ]
     state: Literal["open", "closed"]
     assignees: list[str] = Field(min_length=1, max_length=20)
     retrieved_at: AwareDatetime

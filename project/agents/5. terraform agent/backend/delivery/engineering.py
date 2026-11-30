@@ -1,6 +1,7 @@
 """Record engineering input and existing evidence; never execute infrastructure."""
 
 import base64
+import json
 import re
 from hashlib import sha256
 from typing import TypedDict
@@ -638,6 +639,32 @@ class EngineeringService:
                 else ["La entrada ya no corresponde al ciclo vigente del proceso."]
             ),
         }
+
+    def case_intake(self, case_id):
+        """Latest intake of this operator for a case, or None before reception."""
+        intakes = [
+            item
+            for item in self.repository.store.list("engineering")
+            if item["case_id"] == case_id and item["operator"] == self.operator
+        ]
+        return max(intakes, key=lambda item: item["recorded_at"], default=None)
+
+    def documents(self, intake_id):
+        """Deliverables of an intake as {published name: bytes}."""
+        files = {}
+        for run in self.repository.runs(intake_id):
+            folder = f"corridas/{run['run_id'][:8]}"
+            for ref in run["evidence"]["files"]:
+                name = (
+                    ref["path"]
+                    if ref["role"] == "implementation"
+                    else (f"{folder}/{ref['path'].rsplit('/', 1)[-1]}")
+                )
+                files[name] = self._read_file(intake_id, ref["sha256"])
+            files[f"{folder}/evidence.json"] = json.dumps(
+                run["evidence"], ensure_ascii=False, indent=2
+            ).encode()
+        return files
 
     def read_file(self, intake_id, file_sha256):
         self.get(intake_id)  # Apply the same project/operator guard as receipt queries.

@@ -213,6 +213,11 @@ class ForecastWorkbookGenerator:
         ]
         sheet.append(headers)
         breakdown = {item.resource_id: item for item in analysis.breakdown}
+        no_direct_charge = {
+            item.resource_id
+            for item in intake.handoff.economic_contract.pricing_inputs
+            if getattr(item, "service_type", None) == "iam" and not item.dimensions
+        }
         rows = []
         for resource in intake.handoff.architecture.resources:
             row = sheet.max_row + 1
@@ -228,6 +233,17 @@ class ForecastWorkbookGenerator:
                         item.evidence_id,
                     ]
                 )
+            elif resource.resource_id in no_direct_charge:
+                sheet.append(
+                    [
+                        resource.resource_id,
+                        resource.aws_service,
+                        "Sin costo directo",
+                        0,
+                        f"=D{row}*12",
+                        "https://aws.amazon.com/iam/",
+                    ]
+                )
             else:
                 sheet.append(
                     [
@@ -241,7 +257,14 @@ class ForecastWorkbookGenerator:
                 )
                 for cell in sheet[row]:
                     cell.fill = self.PENDING_FILL
-            rows.append((row, resource.resource_id, resource.aws_service, bool(item)))
+            rows.append(
+                (
+                    row,
+                    resource.resource_id,
+                    resource.aws_service,
+                    bool(item) or resource.resource_id in no_direct_charge,
+                )
+            )
         total = sheet.max_row + 1
         sheet.append(
             [

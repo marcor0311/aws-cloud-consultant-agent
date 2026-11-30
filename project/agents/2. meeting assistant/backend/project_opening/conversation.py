@@ -82,11 +82,15 @@ def cloud_budget_from_text(budget):
     total, monthly = _usd(found.group(1)), _usd(found.group(2))
     if monthly <= 0 or total % monthly:
         return None
-    alerts = re.search(r"[Aa]lertas? al ([0-9]+)\s*%(?:\s*y\s*(?:al\s*)?([0-9]+)\s*%)?", budget)
+    alerts = re.search(
+        r"[Aa]lertas? al ([0-9]+)\s*%(?:\s*y\s*(?:al\s*)?([0-9]+)\s*%)?", budget
+    )
     return {
         "monthly_usd": str(monthly),
         "months": int(total / monthly),
-        "alert_thresholds_percent": [int(v) for v in alerts.groups() if v] if alerts else [],
+        "alert_thresholds_percent": [int(v) for v in alerts.groups() if v]
+        if alerts
+        else [],
         "source": found.group(0),
     }
 
@@ -257,10 +261,15 @@ class OpeningConversation:
                 # A rejection ends the flow; the Engagement Manager takes over.
                 and not self.repository.direction_decision(case_id)
             ):
+                package = (self.store.get(f"artifact:{case_id}:{revision}") or {}).get(
+                    "package"
+                ) or {}
                 ready.append(
                     {
                         "case_id": case_id,
-                        "project": project["title"],
+                        # The approved package names the project; the registry may
+                        # still hold the calendar placeholder.
+                        "project": package.get("title") or project["title"],
                         "company": project["company"],
                         "revision": revision,
                         "is_fictitious": bool(project["is_fictitious"]),
@@ -438,7 +447,9 @@ class OpeningConversation:
                     and monthly.as_tuple().exponent >= -2
                     and 0 < months <= 60
                 ):
-                    return self._cloud_budget(monthly, months, source="Confirmado por Stuart")
+                    return self._cloud_budget(
+                        monthly, months, source="Confirmado por Stuart"
+                    )
             except (InvalidOperation, ValueError):
                 pass
             error = "Indica el consumo mensual de AWS en USD y los meses; por ejemplo 3000 x 2."

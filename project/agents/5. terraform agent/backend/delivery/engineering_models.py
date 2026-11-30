@@ -351,3 +351,23 @@ class EngineeringIntegration(Contract):
     ci_run_id: UUID
     revision: int = Field(ge=1)
     compatibility_limits: list[Text] = Field(min_length=1, max_length=30)
+
+
+# What the architect reviews, grouped like the Architecture and FinOps deliverables.
+ENGINEERING_DELIVERABLES = (
+    {
+        "id": "terraform",
+        "title": "Código Terraform",
+        "files": ["*.tf", "*/*.tf", "*.tfvars", "*.hcl"],
+    },
+    {
+        "id": "checks",
+        "title": "Validaciones de seguridad y políticas",
+        "files": ["corridas/*/*.sarif", "corridas/*/*report*", "corridas/*/*.json"],
+    },
+    {
+        "id": "emulator",
+        "title": "Corridas en el emulador AWS",
+        "files": ["corridas/*/*.log", "corridas/*/*.txt"],
+    },
+)

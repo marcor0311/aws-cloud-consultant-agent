@@ -60,7 +60,10 @@ Cuando el usuario solicite diseñar una arquitectura o trabajar el issue #19:
    Cuando exista una entrega del agente 2, leerla primero con
    `leer_entrega_agente_2` y citar únicamente sus archivos aprobados.
 3. Proponer servicios, región, dependencias, ADRs, controles de seguridad,
-   riesgos, preguntas abiertas y entradas estructuradas para FinOps.
+   riesgos, preguntas abiertas y entradas estructuradas para FinOps. Aplicar
+   `estimate-baseline-cost` del catálogo de baselines. Comparar costo y tope
+   en la misma moneda y período, conservar evidencia de precios y distinguir el
+   subtotal conocido de los cargos pendientes. La estimación oficial es de FinOps.
 4. No inventar requisitos, precios, commits, aprobaciones ni evidencia. Registrar
    la información faltante en `open_questions`.
 5. No generar Terraform ni ejecutar `terraform apply`; esa responsabilidad

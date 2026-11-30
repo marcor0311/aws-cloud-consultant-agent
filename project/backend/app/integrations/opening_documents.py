@@ -7,15 +7,18 @@ import tempfile
 from pathlib import Path
 from string import Template
 
-from app.integrations.board_documents import board_documents
+from app.integrations.board_documents import board_documents, dashboard_board_document
 from app.preparation.deliveries import PreparationDeliveries, bundle_path
 
 
 def delivery_manifest(manifest):
     return json.dumps(
         {
-            key: manifest[key]
-            for key in ("case_id", "revision", "files", "presentation_approval")
+            "case_id": manifest["case_id"],
+            "revision": manifest["revision"],
+            "files": manifest["files"],
+            # Corporate packages without a presentation carry no approval.
+            "presentation_approval": manifest.get("presentation_approval") or {},
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -186,6 +189,12 @@ class OpeningDocuments:
                 self.store.put(storage_key, "approved-package", package_record)
             return {**manifest, "directory": str(target)}
 
+    def dashboard_acta(self, record):
+        if not self.store:
+            return None
+        direction = self.store.get(f"direction:{record['case_id']}")
+        return dashboard_board_document(record, direction) if direction else None
+
     def files(self, record):
         from app.project_opening.models import ApprovedFile
 
@@ -221,6 +230,9 @@ class OpeningDocuments:
             and record["board_approval"].get("kind") != "direction_decision"
         ):
             files.update(board_documents(record["board_approval"]))
+        elif acta := self.dashboard_acta(record):
+            path, data = acta
+            files[path] = data
         return files
 
     def issue(self, record):
