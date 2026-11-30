@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from app.bootstrap import create_runtime
 from app.cli.agent2_live import resolve_case
@@ -33,6 +34,7 @@ from app.preparation.service import PreparationService
 from app.project_opening.board import BoardService
 from app.project_opening.conversation import OpeningConversation
 from app.project_opening.graph import build_opening_graph
+from app.project_opening.models import slug
 from app.project_opening.service import OpeningService
 from app.workflow.graph import build_process_graph
 from app.workflow.service import ProcessService
@@ -730,10 +732,14 @@ def test_guided_mcp_opens_approved_preparation_from_postgres_records(tmp_path, s
         (tmp_path / file["name"]).rename(inputs / file["name"])
 
     class ImmediateGitHub(GitHub):
+        merge_ready = False
+
         def find_user(self, login):
             return {"hiddenshadow77uc": "HiddenShadow77UC"}.get(login.casefold())
 
         def merge_initial_structure(self, record):
+            if not self.merge_ready:
+                return {"number": 1, "merged": False}
             self.merged = True
             return {
                 "number": 1,
@@ -809,6 +815,15 @@ def test_guided_mcp_opens_approved_preparation_from_postgres_records(tmp_path, s
         assert summary["architect"] == "HiddenShadow77UC"
         assert summary["repository"].startswith("aws-cloud-consulting-group/")
         assert summary["files"] == [file["name"] for file in source["files"]]
+        reopened_server = create_server(
+            service, conversation=OpeningConversation(service, saver)
+        )
+        recovered = asyncio.run(
+            reopened_server.call_tool(
+                "consultar_sesion_apertura", {"sesion_id": session_id}
+            )
+        )
+        assert json.loads(recovered.content[0].text) == confirmation
         assert not github.repositories
 
         manifest = store.get(f"artifact-files:{source['case_id']}:5")
@@ -820,8 +835,31 @@ def test_guided_mcp_opens_approved_preparation_from_postgres_records(tmp_path, s
             path.unlink()
         bundle.rmdir()
 
-        result = answer("sí")
+        # A concurrent opening reserves the project number shown in the plan.
+        counter = f"opening-number:{slug(summary['company'])}"
+        taken = (store.get(counter) or {"last": 0})["last"] + 1
+        store.put(counter, "opening-number", {"last": taken})
+        changed = answer("sí")
+        assert changed["field"] == "confirm_creation"
+        assert "numeración" in changed["error"]
+        assert changed["summary"]["repository"] != summary["repository"]
+        assert not github.repositories and not store.get("opening:" + source["case_id"])
+        summary = changed["summary"]
+
+        with pytest.raises(ToolError, match="initial_structure_merge_pending"):
+            answer("sí")
+        pending = asyncio.run(
+            call("consultar_sesion_apertura", {"sesion_id": session_id})
+        )
+        assert pending["status"] == "step_pending"
+        assert pending["opening_status"] == "awaiting_initial_structure_merge"
+        assert "merge" in pending["next_action"]
+        github.merge_ready = True
+        result = asyncio.run(
+            call("reanudar_apertura_guiada", {"sesion_id": session_id})
+        )
         assert result["status"] == "delivered"
+        assert result["project_number"] == taken + 1
         handoff = asyncio.run(
             call(
                 "obtener_handoff_arquitectura",

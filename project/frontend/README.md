@@ -1,6 +1,38 @@
-# Oficina virtual
+# Interfaces de la consultora
 
-Vista 3D de la consultora con navegación por áreas. La interfaz inicial muestra únicamente la oficina, el selector de espacios y los controles. Los rótulos están desactivados por defecto.
+## Operación de agentes
+
+Desde la raíz, ejecuta `make dashboard-e2e` y abre
+[el dashboard 2D](http://127.0.0.1:8765/operacion-agentes/). Usa los entornos
+de `make setup-backend` y `make setup-agent`. Si el servidor estático de la
+oficina ya usa el puerto 8765, ciérralo antes de iniciar el ensayo.
+
+1. Escribe el día y la hora de la reunión, por ejemplo «el lunes a las 10:30».
+   La agenda usa la hora de Costa Rica. Copia el código de la bandeja al chat
+   y confirma la cita cuando el agente ofrezca el espacio.
+2. Después de agendar, escribe las necesidades del cliente, una por línea.
+   Abre **Insumos para revisión** en **Traspasos**. Confirma primero la presentación y luego
+   el guion para entregar la revisión a Dirección.
+3. Registra la decisión de prueba, la posición en cola, el presupuesto en USD y
+   un usuario ficticio de GitHub. Confirma el resumen y abre **Recibo de
+   Arquitectura** para comprobar el issue, la revisión e identidad del expediente.
+
+El ensayo usa LangGraph, archivos y SQLite locales. El código y la invitación
+se muestran en la bandeja de prueba. La transcripción se genera a partir del
+texto del chat. Las necesidades se citan literalmente. El presupuesto y el plazo
+quedan por confirmar en los insumos. Calendar, correo, Meet, Slack y GitHub son
+simulados. Cada arranque inicia un expediente nuevo. `make test-e2e` ejecuta este
+recorrido con Chromium y el recorrido offline de LiveKit.
+
+El mapa de escritorio abarca las seis etapas. Selecciona un nodo y pulsa
+**Ver recorrido** para consultar sus pasos y responsables. Cuando el expediente
+espera a una persona, el mapa resalta esa conexión y **Responder** abre el chat.
+Los traspasos se iluminan al registrarse. El ensayo ejecuta Agenda y preparación
+y Apertura hasta la asignación en Arquitectura.
+
+## Oficina virtual 3D
+
+La vista histórica muestra la consultora en 3D. La interfaz inicial muestra únicamente la oficina, el selector de espacios y los controles. Los rótulos están desactivados por defecto.
 
 Seleccionar una oficina muestra un encuadre cercano de su interior, ajustándose al tamaño de la pantalla. La puerta, su marco y la pared de entrada permanecen visibles en todas las vistas. El monitor y el teclado permanecen centrados. La placa compacta de metal cepillado, con texto negro en negrita y base metálica fina, queda más adelante del monitor, con separación entre ambas piezas.
 

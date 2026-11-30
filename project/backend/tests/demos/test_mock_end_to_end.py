@@ -81,3 +81,108 @@ def test_livekit_booking_to_langgraph_collaboration_and_handoff(tmp_path):
             ).fetchone()[0]
             >= 6
         )
+
+
+@pytest.mark.skipif(os.getenv("RUN_MOCK_E2E") != "1", reason="run with make test-demo")
+def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from app.demos.dashboard import rehearsal
+    from app.demos.workflow import local_server
+
+    need = "Necesitamos registrar el inventario de las dos tiendas y alertar cuando se agote."
+    case_dir = tmp_path / "dashboard"
+    case_dir.mkdir()
+    now = datetime.fromisoformat("2026-11-06T08:00:00-06:00").timestamp()
+    with (
+        rehearsal(case_dir, now=now) as app,
+        local_server(app) as url,
+        sync_playwright() as browser,
+    ):
+        chromium = browser.chromium.launch(executable_path=os.getenv("INSUMOS_BROWSER"))
+        page = chromium.new_page()
+        page.route(
+            "**/*",
+            lambda route: (
+                route.continue_()
+                if route.request.url.startswith(url + "/")
+                else route.abort()
+            ),
+        )
+        page.goto(url)
+        expect(page.get_by_role("heading", name="Operación de agentes")).to_be_visible()
+        stages = page.get_by_role("group", name="Etapas del proceso").get_by_role(
+            "button"
+        )
+        expect(stages).to_have_count(6)
+        expect(stages.nth(0)).to_have_attribute("aria-current", "step")
+        expect(page.locator("#human-name")).to_have_text("Cliente")
+        for i in range(6):
+            stages.nth(i).click()
+            page.get_by_role("button", name="Ver recorrido").click()
+            expect(page.locator("#walkthrough li").first).to_be_visible()
+            page.get_by_role("button", name="Ocultar recorrido").click()
+        stages.nth(3).click()
+        expect(page.locator("#detail-owner")).to_contain_text("FinOps Analyst")
+        stages.nth(0).click()
+        message = page.get_by_label("Mensaje")
+        page.get_by_role("button", name="Responder").click()
+        expect(message).to_be_focused()
+        receive = page.get_by_role("log")
+        send = page.get_by_role("button", name="Enviar")
+
+        def turn(text, expected):
+            message.fill(text)
+            send.click()
+            expect(receive).to_contain_text(expected, timeout=30000)
+
+        turn("Quiero una reunión el lunes a las 10:30", "Envié el código")
+        mail = page.locator("#rehearsal-mail")
+        expect(mail).to_contain_text("Código de verificación")
+        code = mail.inner_text().split()[-1]
+        assert code.isdigit() and len(code) == 6
+        turn(code, "Disponible el 2026-11-09 a las 10:30")
+        turn("sí", "Cita agendada")
+        expect(mail).to_contain_text("Invitación de calendario")
+        turn(need, "Preparé los insumos")
+        page.get_by_text("Insumos para revisión").click()
+        expect(page.locator("#rehearsal-package")).to_contain_text(need)
+        turn("sí", "Preparé el guion")
+        turn("sí", "¿Dirección aprobó")
+        expect(stages.nth(1)).to_have_attribute("aria-current", "step")
+        expect(page.locator("#human-name")).to_have_text("Stuart")
+        expect(page.locator(".connector").nth(0)).to_have_attribute(
+            "data-transferred", "true"
+        )
+        turn("sí", "¿En qué posición")
+        turn("1", "¿Cuál es el presupuesto")
+        turn("18000", "¿Qué usuario de GitHub")
+        turn("arquitecto-demo", "¿Confirmas que registre la aprobación")
+        expect(
+            page.get_by_role("heading", name="Apertura por confirmar")
+        ).to_be_visible()
+        expect(page.locator("#rehearsal-plan")).to_contain_text("arquitecto-demo")
+        assert page.request.get(url + "/rehearsal/state").json()["receipt"] is None
+        turn("sí", "El agente 2 entregó a Arquitectura")
+        expect(stages.nth(2)).to_have_attribute("aria-current", "step")
+        expect(page.locator("#human-task")).to_be_hidden()
+        expect(page.locator(".connector").nth(1)).to_have_attribute(
+            "data-transferred", "true"
+        )
+        result = page.request.get(url + "/rehearsal/state").json()
+        receipt = result["receipt"]
+        assert receipt["case_id"] == result["case_id"]
+        assert receipt["is_fictitious"] is True
+        assert receipt["architecture_issue"]["assignee"] == "arquitecto-demo"
+        assert need in receipt["work"]["scope"]
+        assert {"initial_meeting", "preparation", "stage-2", "architecture"} <= {
+            step["to_phase"] for step in result["handoffs"]
+        }
+        page.reload()
+        expect(page.get_by_text("Recibo de Arquitectura")).to_be_visible()
+        expect(
+            page.get_by_role("heading", name="Apertura por confirmar")
+        ).to_be_hidden()
+        stages.nth(5).click()
+        expect(page.locator("#detail-owner")).to_contain_text("Agente 6")
+        chromium.close()
