@@ -119,6 +119,21 @@ def create_server(service):
         return call(service.validate_project_evidence, expediente_id)
 
     @server.tool()
+    def entregar_a_finops(
+        expediente_id: str, repositorio: str, issue: int, asignado: str = ""
+    ) -> dict:
+        """Integra la arquitectura aprobada en main por PR, cierra el issue de
+        arquitectura y crea el issue de FinOps. Es reanudable e idempotente."""
+        return call(
+            service.deliver_to_finops, expediente_id, repositorio, issue, asignado
+        )
+
+    @server.tool()
+    def consultar_entrega_finops(expediente_id: str) -> dict:
+        """Estado del handoff de GitHub hacia FinOps de la revisión actual."""
+        return call(service.finops_github_handoff, expediente_id)
+
+    @server.tool()
     def completar_consumo_arquitectura(expediente_id: str) -> dict:
         """Completa el consumo faltante de una revisión aprobada y la entrega a FinOps."""
         return call(service.complete_blocked_for_finops, expediente_id)

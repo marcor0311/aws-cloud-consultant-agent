@@ -1089,6 +1089,18 @@ class LiveDashboardFlow(DashboardFlow):
             )
         elif status == "awaiting_review":
             detail = "Diseño listo para la decisión del arquitecto."
+        elif status == "ready_for_finops":
+            handoff = getattr(self, "finops_handoff", None) or {}
+            if handoff.get("status") == "delivered":
+                detail = (
+                    "Entregado a FinOps: PR "
+                    f"{handoff['pull_request']['url']} integrado en main, issue de "
+                    f"arquitectura cerrado e issue {handoff['finops_issue']['url']} creado."
+                )
+            elif handoff.get("error"):
+                detail = f"No se pudo entregar a FinOps en GitHub: {handoff['error']}"
+            else:
+                detail = "Integrando el diseño en main y creando el issue de FinOps…"
         elif status == "blocked_for_finops_inputs":
             missing = len((design.get("handoff") or {}).get("blocking_reasons") or [])
             detail = (
@@ -1129,6 +1141,30 @@ class LiveDashboardFlow(DashboardFlow):
             "reply": "",
         }
 
+    def _finops_handoff(self, case_id, record):
+        """Agent 3 hands off on GitHub (PR into main, issues) before FinOps starts."""
+        try:
+            done = self.call(
+                self.architecture, "consultar_entrega_finops", expediente_id=case_id
+            )
+            if done.get("status") != "delivered":
+                done = self.call(
+                    self.architecture,
+                    "entregar_a_finops",
+                    expediente_id=case_id,
+                    repositorio=record["repository"]["full_name"],
+                    issue=record["issue"]["number"],
+                    asignado=os.getenv("FINOPS_GITHUB_LOGIN")
+                    or record.get("architect")
+                    or (record.get("issue") or {}).get("assignee")
+                    or "",
+                )
+            self.finops_handoff = done
+            return done.get("status") == "delivered"
+        except Exception as error:
+            self.finops_handoff = {"error": str(error)}
+            return False
+
     def _finops_view(self, case_id, record):
         """Once Architecture approves, Agent 4 estimates on its own; FinOps decides."""
         try:
@@ -1139,6 +1175,10 @@ class LiveDashboardFlow(DashboardFlow):
             return {}
         run = self.finops_agent.status(case_id)
         if design.get("status") != "ready_for_finops" and not run:
+            return {}
+        if design.get("status") == "ready_for_finops" and not self._finops_handoff(
+            case_id, record
+        ):
             return {}
         revision = design["revision"]
         if not run or (run["revision"] != revision and run["status"] != "running"):
@@ -1233,12 +1273,18 @@ class LiveDashboardFlow(DashboardFlow):
     def _later_stages(self, case_id, record):
         view = self._finops_view(case_id, record)
         finops = view.get("finops")
+        if finops:
+            view["process_stage"] = 4
         if not finops or finops.get("decided") != "approved":
             return view
         engineering = self._engineering_view(case_id, record, finops["revision"])
         view.update(engineering)
+        if engineering.get("engineering"):
+            view["process_stage"] = 5
         if (engineering.get("engineering") or {}).get("decided") == "approved":
             view.update(self._report_view(case_id))
+            if view.get("report"):
+                view["process_stage"] = 6
         return view
 
     @staticmethod

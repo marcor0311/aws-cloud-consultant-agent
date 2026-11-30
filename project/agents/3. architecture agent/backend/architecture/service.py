@@ -12,6 +12,7 @@ from app.architecture.corrections import FinOpsCorrectionRequest
 from app.architecture.diagram_layout import arrange_saved_awsdac
 from app.architecture.diagram_renderer import ROUTING_VERSION, AwsDacRenderer
 from app.architecture.economics import fill_missing_usage
+from app.architecture.finops_handoff import handoff_to_finops
 from app.architecture.github_delivery import (
     GitHubApprovalReceipt,
     GitHubFinOpsIssueReceipt,
@@ -318,6 +319,34 @@ class ArchitectureService:
             if not previous:
                 self.store.put(record_key, "architecture_publication", result)
         return result
+
+    def finops_github_handoff(self, case_id):
+        state = self.get(case_id)["state"]
+        key = f"architecture-finops-github:{case_id}:{state['revision']}"
+        return (self.store.get(key) if self.store else None) or {}
+
+    def deliver_to_finops(self, case_id, repository, issue_number, assignee=""):
+        """Stage 3 → 4 on GitHub: PR into main, close the architecture issue and
+        open the FinOps issue. Each finished step is kept, so a retry resumes."""
+        state = self.get(case_id)["state"]
+        if state.get("status") != "ready_for_finops":
+            raise ValueError("Solo se entrega a FinOps una revisión aprobada.")
+        key = f"architecture-finops-github:{case_id}:{state['revision']}"
+        record = (self.store.get(key) if self.store else None) or {}
+        if record.get("status") == "delivered":
+            return record
+        documents = self._publication_documents(state)
+        record = handoff_to_finops(
+            state=state,
+            documents=documents,
+            repository=repository,
+            issue_number=issue_number,
+            assignee=assignee,
+            record=record,
+        )
+        if self.store:
+            self.store.put(key, "architecture_finops_github", record)
+        return record
 
     def history(self, case_id):
         state = self.get(case_id)["state"]
