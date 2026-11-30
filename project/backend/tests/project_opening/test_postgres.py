@@ -175,7 +175,7 @@ def test_postgres_queue_checkpoints_and_handoff_survive_restart(tmp_path):
         assert answer(approved["case_id"])["field"] == "approved"
         assert answer("sí")["field"] == "queue_position"
         assert answer("1")["field"] == "budget"
-        assert answer("12000")["field"] == "architect"
+        assert answer("6000 x 2")["field"] == "architect"
         confirmation = answer("CloudArchitectMock")
         assert confirmation["field"] == "confirm_creation"
         assert confirmation["summary"]["files_to_publish"] == 6

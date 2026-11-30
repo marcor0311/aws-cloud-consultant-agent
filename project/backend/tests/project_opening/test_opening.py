@@ -807,7 +807,7 @@ def test_guided_mcp_opens_approved_preparation_from_postgres_records(tmp_path, s
         assert answer("sí")["field"] == "queue_position"
         assert answer("1")["field"] == "budget"
         assert answer("mucho")["field"] == "budget"
-        assert answer("180000")["field"] == "architect"
+        assert answer("15000 x 12")["field"] == "architect"
         assert "No encontré" in answer("ArquitectoInexistente")["error"]
         confirmation = answer("@hiddenshadow77uc")
         assert confirmation["field"] == "confirm_creation"

@@ -245,7 +245,9 @@ function renderOpeningPlan(plan) {
   sheet.replaceChildren(
     element("h4", plan.project, "plan-project"),
     tile("Posición en la cola", `#${plan.queue_position}`),
-    ...(plan.budget_usd ? [tile("Presupuesto aprobado", money.format(plan.budget_usd))] : []),
+    ...(plan.cloud_budget
+      ? [tile("Consumo AWS aprobado", `${money.format(plan.cloud_budget.monthly_usd)}/mes × ${plan.cloud_budget.months} meses`)]
+      : plan.budget_usd ? [tile("Consumo AWS aprobado", money.format(plan.budget_usd))] : []),
     tile("Arquitecto asignado", plan.architect, element("span", initials, "avatar")),
     tile("Repositorio", plan.repository),
     tile("Issue de arquitectura", plan.architecture_issue.title),
@@ -710,7 +712,8 @@ byId("architect-cards").addEventListener("click", (event) => {
 byId("budget").addEventListener("submit", (event) => {
   event.preventDefault();
   const amount = byId("budget-amount").value.trim();
-  if (amount) meetingAction("chat", {text: amount});
+  const months = byId("budget-months").value.trim();
+  if (amount && months) meetingAction("chat", {text: `${amount} x ${months}`});
 });
 byId("opening-confirm").addEventListener("click", () => meetingAction("chat", {text: "sí"}));
 byId("opening-back").addEventListener("click", () => meetingAction("chat", {text: "no"}));
@@ -801,7 +804,7 @@ Cada bloque debe cerrar con cifras o decisiones explícitas. No dejes ningún da
 1. Proyecto: de qué trata, a qué público y países va dirigido y qué necesidad del negocio resuelve. Situación actual: qué usan hoy y por qué ya no alcanza.
 2. Éxito: resultado concreto esperado y de dos a tres métricas medibles con su meta numérica.
 3. Alcance: qué espera recibir de la consultora (diseño de arquitectura en AWS, estimación de costos, infraestructura como código con Terraform y puesta en marcha) y qué cubren ellos, otros equipos o proveedores. Lista explícita de lo que queda fuera del alcance.
-4. Presupuesto: total del proyecto y, por separado, el monto para esta etapa de infraestructura de nube, distinto de la programación. Moneda en dólares estadounidenses. Quién lo aprueba.
+4. Presupuesto: total del proyecto y, por separado, el monto para esta etapa de infraestructura de nube, distinto de la programación. Moneda en dólares estadounidenses. Quién lo aprueba. Además, el presupuesto de operación en nube, dicho de forma explícita y separado de todo lo demás: el consumo de AWS que cobrará la factura, como monto mensual en dólares, durante cuántos meses de operación, y los porcentajes del límite mensual en que quieren alertas. Aclarar que no incluye implementación, programación, soporte ni comisiones.
 5. Pagos: número de tractos, monto o porcentaje de cada uno y la entrega o fecha a la que se liga cada pago.
 6. Fechas: primeros avances, entrega de la consultora y publicación, con día y mes. Cuáles son inamovibles y por qué.
 7. Uso normal: usuarios en un día habitual y crecimiento esperado en 3, 6 y 12 meses.

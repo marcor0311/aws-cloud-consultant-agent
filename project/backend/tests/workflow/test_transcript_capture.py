@@ -582,7 +582,7 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                 conversation = OpeningConversation(opening, saver)
                 response = conversation.start()
                 session_id = response["session_id"]
-                for answer in (case, "sí", "1", "1000", "architect"):
+                for answer in (case, "sí", "1", "500 x 2", "architect"):
                     response = conversation.respond(session_id, answer)
                 assert response["summary"]["files_to_publish"] == 5
                 response = conversation.respond(session_id, "sí")

@@ -553,4 +553,4 @@ dd { margin: 0; }
 .working-spinner { width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 3px solid #d2d2d7; border-top-color: var(--accent); animation: node-spin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .working-spinner { animation: none; } }
 .budget-row { display: flex; align-items: center; gap: .5rem; justify-content: center; }
-.budget-row input { width: 10rem; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: 10px; font-size: 1rem; }
+.budget-row input { width: 8rem; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: 10px; font-size: 1rem; }
