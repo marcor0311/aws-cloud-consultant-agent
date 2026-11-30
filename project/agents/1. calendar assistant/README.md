@@ -147,7 +147,7 @@ vigente y que no haya cambiado. La despedida termina con `end_call` y espera
 la reproducción del mensaje antes de cerrar.
 
 La preparación ejecutiva del primer issue tiene un runtime separado en
-`backend/app/preparation/`. Recibe transcripción, notas de reunión opcionales y
+[backend/preparation/](backend/preparation/). Recibe transcripción, notas de reunión opcionales y
 campo de consulta desde MCP o CLI por compatibilidad de la entrada, sin buscar ni
 comparar proyectos anteriores; ver [entradas y revisión](../../../docs/insumos.md#preparación-con-notas-de-reunión).
 Calendar Assistant conserva su responsabilidad de agendamiento.

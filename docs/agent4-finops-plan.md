@@ -45,7 +45,7 @@ sin reconstruir infraestructura compartida.
 adaptador de entrada; validación del handoff listo, revisión, SHA, asignación y
 persistencia existentes. No incluye precios ni workflow LangGraph FinOps.
 
-**Archivos:** `app/finops/`, pruebas específicas en `tests/finops_agent/` y este
+**Archivos:** [código de FinOps](../project/agents/4.%20finops%20agent/backend/finops/), pruebas específicas en `tests/finops_agent/` y este
 plan. El agente 3 solo se modifica ante una incompatibilidad demostrada.
 
 **Aceptación:** un handoff listo y persistido se recibe una sola vez; uno
@@ -65,7 +65,7 @@ AWS Pricing Calculator sin asignar precios.
 configuración, consumos conocidos, limitaciones y valores faltantes. Una dimensión
 no representable queda explícitamente bloqueada.
 
-**Archivos previstos:** adaptadores de calculadora bajo `app/finops/` y pruebas
+**Archivos previstos:** adaptadores de calculadora bajo [código de FinOps](../project/agents/4.%20finops%20agent/backend/finops/) y pruebas
 con payloads aprobados del agente 3.
 
 **Aceptación:** cada entrada conserva recurso, dimensión, procedencia y unidad;

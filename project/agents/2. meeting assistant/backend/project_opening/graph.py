@@ -1,10 +1,38 @@
 """LangGraph executes approved work; every remote step reconciles before retrying."""
 
+import re
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy
 
+from app.integrations.errors import ConfigurationError, ProviderError
 from app.project_opening.ports import ProjectGitHub
+
+
+def transient(error):
+    """Retry only failures that a repeated, reconciling call can resolve.
+
+    Configuration (sign-in), uncertain writes and client errors stop the run so
+    the conversation can show a concrete action; waiting states are ValueErrors.
+    """
+    return (
+        isinstance(error, ProviderError)
+        and not isinstance(error, ConfigurationError)
+        and not error.ambiguous
+        and not re.search(r"_http_4(?!29)\d\d$", str(error))
+    )
+
+
+# Bounded, growing delay with jitter; the checkpoint keeps every completed step.
+GITHUB_RETRY = RetryPolicy(
+    initial_interval=1.0,
+    backoff_factor=2.0,
+    max_interval=8.0,
+    max_attempts=3,
+    jitter=True,
+    retry_on=transient,
+)
 
 
 class OpeningState(TypedDict, total=False):
@@ -24,6 +52,7 @@ def build_opening_graph(
     documents,
     issue_renderer,
     board_approval,
+    retry_policy=GITHUB_RETRY,
 ):
     def approve_board(state):
         certificate = board_approval(state["case_id"])
@@ -90,7 +119,13 @@ def build_opening_graph(
         ("architect", assign),
         ("handoff", deliver),
     ]:
-        graph.add_node(name, node)
+        remote = name in {
+            "repository",
+            "documents",
+            "initial_structure_pr",
+            "architect",
+        }
+        graph.add_node(name, node, retry_policy=retry_policy if remote else None)
     graph.add_edge(START, "board_approval")
     graph.add_edge("board_approval", "repository")
     graph.add_edge("repository", "documents")

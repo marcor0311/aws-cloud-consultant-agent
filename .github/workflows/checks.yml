@@ -48,6 +48,7 @@ jobs:
         with:
           repository: marcor0311/aws-cloud-consultant-baseline-modules
           path: aws-cloud-consultant-baseline-modules
+          fetch-depth: 0
       - uses: actions/checkout@v6
         with:
           repository: aws-cloud-consulting-group/aws-cloud-consulting-project-nike-01-lindora-run
@@ -62,14 +63,31 @@ jobs:
         shell: pwsh
         run: ./scripts/install_awsdac.ps1
       - name: Verify required integration inputs
-        shell: pwsh
+        shell: bash
         run: |
-          if (-not (Test-Path $env:AWSDAC_EXECUTABLE)) { throw "awsdac missing" }
-          if (-not (Test-Path ../../../aws-cloud-consultant-baseline-modules/.git)) { throw "baseline repo missing" }
-          if (-not (Test-Path ../../../aws-cloud-consulting-project-nike-01-lindora-run/.git)) { throw "agent 2 repo missing" }
-          if (-not $env:WORKFLOW_TEST_POSTGRES_URL) { throw "PostgreSQL URL missing" }
+          test -x "$AWSDAC_EXECUTABLE" || { echo "awsdac missing"; exit 1; }
+          test -n "$WORKFLOW_TEST_POSTGRES_URL" || { echo "PostgreSQL URL missing"; exit 1; }
+          test -d ../../../aws-cloud-consulting-project-nike-01-lindora-run/.git || { echo "agent 2 repo missing"; exit 1; }
+
+          python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          catalog = Path("../../../aws-cloud-consultant-baseline-modules")
+          if not (catalog / ".git").is_dir():
+              raise SystemExit("baseline repo missing")
+
+          for fixture in ("examples/architecture-1.json", "examples/architecture-serverless.json"):
+              package = json.loads(Path(fixture).read_text(encoding="utf-8"))
+              for baseline in package["baselines"]:
+                  manifest = f"{baseline['commit']}:aws/{baseline['module_id']}/module.yaml"
+                  result = subprocess.run(["git", "-C", str(catalog), "cat-file", "-e", manifest])
+                  if result.returncode:
+                      raise SystemExit(f"{fixture}: pinned baseline manifest unavailable: {manifest}")
+          PY
       - name: Validate Architecture code and contracts
-        run: python -m ruff check app tests/architecture_agent
+        run: python -m ruff check --config pyproject.toml app ../agents/[1-6].*/backend tests/architecture_agent
       - name: Test Architecture, handoffs, artifacts and process integration
         run: python -m pytest -q tests/architecture_agent
 
@@ -85,8 +103,8 @@ jobs:
           python-version: '3.14'
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
-      - run: python -m ruff format --check app tests
-      - run: python -m ruff check app tests
+      - run: python -m ruff format --check --config pyproject.toml app ../agents/[1-6].*/backend tests
+      - run: python -m ruff check --config pyproject.toml app ../agents/[1-6].*/backend tests
       - name: Test backend; Architecture runs with its inputs in architecture-agent
         run: python -m pytest -q --ignore=tests/architecture_agent
 

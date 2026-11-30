@@ -10,7 +10,22 @@ from langgraph.types import Command, interrupt
 
 from app.integrations.errors import ProviderError
 from app.preparation.processing import CORPORATE_FILENAMES
-from app.project_opening.models import OpeningRequest, project_identity, slug
+from app.project_opening.models import (
+    OpeningRequest,
+    PlanChanged,
+    project_identity,
+    slug,
+)
+
+# Waiting states recorded by the opening graph, with the action that unblocks them.
+RECOVERY = {
+    "awaiting_initial_structure_merge": "El PR de estructura inicial espera merge en GitHub. Cuando esté fusionado, reanuda la apertura.",
+    "awaiting_architect_access": "El arquitecto todavía no aceptó la invitación al repositorio. Cuando la acepte, reanuda la apertura.",
+}
+FAILURES = {
+    "github_sign_in_required": "Inicia sesión en GitHub (gh auth login o GITHUB_TOKEN) y reanuda la apertura.",
+    "github_transport_error": "GitHub no confirmó la operación. Reanuda: cada paso concilia el estado remoto antes de escribir.",
+}
 
 
 class ConversationState(TypedDict, total=False):
@@ -23,6 +38,9 @@ class ConversationState(TypedDict, total=False):
     architect: str
     status: str
     result: dict[str, Any]
+    # Summary shown to Stuart and the records it depends on, fixed in the checkpoint.
+    plan: dict[str, Any]
+    plan_error: str
 
 
 def _yes_no(answer):
@@ -64,6 +82,7 @@ class OpeningConversation:
         graph.add_node("priority", self._priority)
         graph.add_node("budget", self._budget)
         graph.add_node("architect", self._architect)
+        graph.add_node("plan", self._plan)
         graph.add_node("confirm", self._confirm)
         graph.add_node("reject", self._reject)
         graph.add_node("cancel", self._cancel)
@@ -84,14 +103,19 @@ class OpeningConversation:
         )
         graph.add_edge("priority", "budget")
         graph.add_edge("budget", "architect")
-        graph.add_edge("architect", "confirm")
+        graph.add_edge("architect", "plan")
+        graph.add_edge("plan", "confirm")
         graph.add_conditional_edges(
             "confirm",
             lambda state: "open" if state["status"] == "confirmed" else "cancel",
         )
         graph.add_edge("reject", END)
         graph.add_edge("cancel", END)
-        graph.add_edge("open", END)
+        # A plan invalidated before any write is summarized again for confirmation.
+        graph.add_conditional_edges(
+            "open",
+            lambda state: "plan" if state["status"] == "plan_changed" else END,
+        )
         self.graph = graph.compile(checkpointer=checkpointer)
 
     def start(self):
@@ -101,18 +125,16 @@ class OpeningConversation:
         return self._response(session_id)
 
     def respond(self, session_id, answer):
-        if not re.fullmatch(r"[a-f0-9]{32}", session_id):
-            raise ValueError("La sesión de apertura no es válida.")
-        snapshot = self.graph.get_state(self._config(session_id))
+        config = self._config(session_id)
+        snapshot = self.graph.get_state(config)
         if not snapshot.values or not any(task.interrupts for task in snapshot.tasks):
             raise ValueError("La conversación no está esperando una respuesta.")
-        self.graph.invoke(Command(resume=answer), self._config(session_id))
+        self.graph.invoke(Command(resume=answer), config)
         return self._response(session_id)
 
     def resume(self, session_id):
-        if not re.fullmatch(r"[a-f0-9]{32}", session_id):
-            raise ValueError("La sesión de apertura no es válida.")
-        snapshot = self.graph.get_state(self._config(session_id))
+        config = self._config(session_id)
+        snapshot = self.graph.get_state(config)
         if (
             not snapshot.values
             or not snapshot.next
@@ -121,11 +143,17 @@ class OpeningConversation:
             raise ValueError(
                 "La apertura no tiene un paso fallido que se pueda reanudar."
             )
-        self.graph.invoke(None, self._config(session_id))
+        self.graph.invoke(None, config)
+        return self._response(session_id)
+
+    def inspect(self, session_id):
+        """Read a saved conversation without advancing the graph."""
         return self._response(session_id)
 
     def _response(self, session_id):
         snapshot = self.graph.get_state(self._config(session_id))
+        if not snapshot.values:
+            raise ValueError("No encontré la sesión de apertura.")
         pending = [
             interrupt.value for task in snapshot.tasks for interrupt in task.interrupts
         ]
@@ -135,14 +163,45 @@ class OpeningConversation:
                 "status": "waiting_for_answer",
                 **pending[0],
             }
+        if snapshot.next:
+            return {
+                "session_id": session_id,
+                "status": "step_pending",
+                **self._recovery(snapshot),
+            }
         return {
             "session_id": session_id,
             "status": snapshot.values.get("status", "completed"),
             **snapshot.values.get("result", {}),
         }
 
+    def _recovery(self, snapshot):
+        """Explain a stopped step from persisted records, never from raw payloads."""
+        case_id = snapshot.values.get("case_id")
+        opening = self.store.get(f"opening:{case_id}") if case_id else None
+        errors = [task.error for task in snapshot.tasks if task.error]
+        # Only controlled snake_case codes raised by the adapters are surfaced.
+        found = (
+            re.search(r"\(['\"]([a-z0-9_]+)['\"]\)", str(errors[-1]))
+            if errors
+            else None
+        )
+        reason = found.group(1) if found else None
+        status = (opening or {}).get("status")
+        return {
+            "step": snapshot.next[0],
+            "case_id": case_id,
+            "opening_status": status,
+            "reason": reason,
+            "next_action": RECOVERY.get(status)
+            or FAILURES.get(reason)
+            or "Revisa la causa con consultar_apertura y reanuda la apertura cuando esté corregida.",
+        }
+
     @staticmethod
     def _config(session_id):
+        if not re.fullmatch(r"[a-f0-9]{32}", session_id):
+            raise ValueError("La sesión de apertura no es válida.")
         return {"configurable": {"thread_id": "opening-conversation:" + session_id}}
 
     def _prepared(self):
@@ -337,49 +396,72 @@ class OpeningConversation:
                 return {"architect": login}
             error = f"No encontré el usuario {architect} en GitHub."
 
-    def _confirm(self, state):
+    def _plan_for(self, state):
         project = self._selected(state)
-        status = self.store.get(f"status:{state['case_id']}")
-        manifest = self.store.get(
-            f"artifact-files:{state['case_id']}:{status['revision']}"
-        )
+        case_id = state["case_id"]
+        status = self.store.get(f"status:{case_id}") or {}
+        manifest = self.store.get(f"artifact-files:{case_id}:{status.get('revision')}")
+        if status.get("status") != "ready_for_stage_2" or not manifest:
+            raise ValueError("La entrega aprobada del agente 1 ya no está disponible.")
         counter = self.store.get(f"opening-number:{slug(project['company'])}") or {}
-        identity = project_identity(
-            project["company"], counter.get("last", 0) + 1, project["project"]
-        )
-        error = None
+        number = counter.get("last", 0) + 1
+        identity = project_identity(project["company"], number, project["project"])
+        return {
+            "summary": {
+                "project": project["project"],
+                "company": project["company"],
+                "approved": True,
+                "queue_position": state["queue_position"],
+                "budget_usd": state["budget_total"],
+                "architect": state["architect"],
+                "repository_template": OpeningRequest.model_fields[
+                    "template_repository"
+                ].default,
+                "repository_title": identity["title"],
+                "repository": f"{self.owner}/{identity['repository_name']}",
+                "repository_number_note": "El número se reserva al confirmar; si otra apertura lo toma antes, vuelvo a mostrar el resumen.",
+                "revision": status["revision"],
+                "files_to_publish": len(manifest["files"]),
+                "files": [file["name"] for file in manifest["files"]],
+                "publication_path": "docs/01-discovery/",
+                "architecture_issue": {
+                    "title": "[Arquitectura] " + identity["title"],
+                    "assignee": state["architect"],
+                },
+            },
+            "binding": {
+                "revision": status["revision"],
+                "files_sha256": manifest.get("files_sha256"),
+                "project_number": number,
+                "queue": [item["case_id"] for item in self.repository.queue()],
+            },
+        }
+
+    def _plan(self, state):
+        # Computed before the interrupt, so a resumed confirmation shows and
+        # applies exactly what Stuart saw, even if the records changed meanwhile.
+        return {"plan": self._plan_for(state)}
+
+    def _confirm(self, state):
+        # Sessions checkpointed before the plan step compute it on each replay.
+        plan = state.get("plan") or self._plan_for(state)
+        error = state.get("plan_error") or None
         while True:
             answer = _ask(
                 {
                     "field": "confirm_creation",
                     "question": "¿Confirmas que registre la aprobación y estos datos, cree el repositorio desde el template, publique los documentos aprobados y cree el issue de arquitectura asignado al arquitecto? Responde sí o no.",
-                    "summary": {
-                        "project": project["project"],
-                        "company": project["company"],
-                        "approved": True,
-                        "queue_position": state["queue_position"],
-                        "budget_usd": state["budget_total"],
-                        "architect": state["architect"],
-                        "repository_template": OpeningRequest.model_fields[
-                            "template_repository"
-                        ].default,
-                        "repository_title": identity["title"],
-                        "repository": f"{self.owner}/{identity['repository_name']}",
-                        "repository_number_note": "El número por compañía se reserva al confirmar.",
-                        "files_to_publish": len(manifest["files"]),
-                        "files": [file["name"] for file in manifest["files"]],
-                        "publication_path": "docs/01-discovery/",
-                        "architecture_issue": {
-                            "title": "[Arquitectura] " + identity["title"],
-                            "assignee": state["architect"],
-                        },
-                    },
+                    "summary": plan["summary"],
                 },
                 error,
             )
             try:
                 confirmed = _yes_no(answer)
-                return {"status": "confirmed" if confirmed else "cancelled"}
+                return {
+                    "status": "confirmed" if confirmed else "cancelled",
+                    "plan": plan,
+                    "plan_error": "",
+                }
             except ValueError as invalid:
                 error = str(invalid)
 
@@ -402,6 +484,16 @@ class OpeningConversation:
     def _open(self, state):
         opening = self.store.get(f"opening:{state['case_id']}")
         project = opening or self._selected(state)
+        plan = state.get("plan")
+        if plan and not opening:
+            current = self._plan_for(state)["binding"]
+            if (current["revision"], current["files_sha256"]) != (
+                plan["binding"]["revision"],
+                plan["binding"]["files_sha256"],
+            ):
+                return self._plan_changed(
+                    "Cambió la revisión aprobada del agente 1 desde el resumen confirmado."
+                )
         status = self.store.get(f"status:{state['case_id']}")
         manifest = self.store.get(
             f"artifact-files:{state['case_id']}:{status['revision']}"
@@ -456,9 +548,17 @@ class OpeningConversation:
             "files": manifest["files"],
             "is_fictitious": bool(project.get("is_fictitious", False)),
         }
-        record = self.service.register(
-            OpeningRequest.model_validate(request).model_dump(mode="json")
-        )
+        try:
+            record = self.service.register(
+                OpeningRequest.model_validate(request).model_dump(mode="json"),
+                expected=plan
+                and {
+                    "project_number": plan["binding"]["project_number"],
+                    "queue": plan["binding"]["queue"],
+                },
+            )
+        except PlanChanged as changed:
+            return self._plan_changed(str(changed))
         # Direction's stage ends with the registered approval; execution is timed
         # separately in the project-opening phase until the architecture handoff.
         self.repository.finish_direction(record["case_id"])
@@ -476,3 +576,11 @@ class OpeningConversation:
             },
         )
         return {"status": result["status"], "result": result}
+
+    def _plan_changed(self, reason):
+        # Nothing was written: the next step recomputes and asks again.
+        return {
+            "status": "plan_changed",
+            "plan_error": reason
+            + " Revisa el resumen actualizado y confirma de nuevo.",
+        }

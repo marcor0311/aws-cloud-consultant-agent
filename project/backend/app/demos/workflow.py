@@ -121,8 +121,7 @@ def drain(runtime):
         raise RuntimeError(f"Falló una tarea mock: {failed}")
 
 
-def book_with_livekit(runtime, project, client, url, mailbox):
-    agent = PROJECT_DIR / "agents/1. calendar assistant"
+def calendar_environment(runtime, url, mailbox):
     env = {
         key: os.environ[key]
         for key in ("PATH", "LANG", "TMPDIR", "SYSTEMROOT")
@@ -145,6 +144,12 @@ def book_with_livekit(runtime, project, client, url, mailbox):
             "CALENDAR_ACCESS_ORIGIN_ID": "offline-demo",
         }
     )
+    return env
+
+
+def book_with_livekit(runtime, project, client, url, mailbox):
+    agent = PROJECT_DIR / "agents/1. calendar assistant"
+    env = calendar_environment(runtime, url, mailbox)
     started = runtime.store.clock()
     result = subprocess.run(
         [str(agent / ".venv/bin/python"), "-m", "demos.voice"],
@@ -168,6 +173,14 @@ def book_with_livekit(runtime, project, client, url, mailbox):
             "El SDK no produjo una reserva y un registro de workflow únicos."
         )
     case_id = meetings[0]["case_id"]
+    register_demo_booking(runtime, case_id, project, started, trace)
+    (runtime.settings.mock_dir / f"{project['project_id']}-call.json").write_text(
+        json.dumps(trace, ensure_ascii=False, indent=2)
+    )
+    return case_id
+
+
+def register_demo_booking(runtime, case_id, project, started, trace=None):
     runtime.store.register_project(
         case_id,
         project["project_id"],
@@ -179,7 +192,7 @@ def book_with_livekit(runtime, project, client, url, mailbox):
     )
     runtime.store.phase(case_id, "scheduling", runtime.settings.manager_id)
     runtime.store.set_phase_start(case_id, "scheduling", started)
-    for index, turn in enumerate(trace["trace"]):
+    for index, turn in enumerate(trace["trace"] if trace else []):
         runtime.store.record_interval(
             f"{case_id}:call:{index}",
             case_id,
@@ -204,9 +217,6 @@ def book_with_livekit(runtime, project, client, url, mailbox):
         "meeting.confirmed",
         {"provider": "mock_calendar", "is_simulated": True},
     )
-    (runtime.settings.mock_dir / f"{project['project_id']}-call.json").write_text(
-        json.dumps(trace, ensure_ascii=False, indent=2)
-    )
     drain(runtime)
     waiting = runtime.service.get(case_id)
     if (
@@ -216,7 +226,6 @@ def book_with_livekit(runtime, project, client, url, mailbox):
         raise RuntimeError(
             "LangGraph debe esperar a la reunión humana antes de preparar insumos."
         )
-    return case_id
 
 
 def finish_meeting(runtime, case_id, project):

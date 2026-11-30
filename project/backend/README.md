@@ -183,9 +183,9 @@ Para el recorrido completo o PostgreSQL aislado, ejecutar bajo demanda
 - `app/core/`: configuración local y validación común de correo.
 - `app/workflow/`: estado, transiciones deterministas, grafo principal de seis
   etapas y servicio compartido por HTTP/MCP.
-- `app/preparation/`: grafo posterior a la reunión, estado, nodos, modelos y
+- [`app.preparation`](../agents/1.%20calendar%20assistant/backend/preparation/): grafo posterior a la reunión, estado, nodos, modelos y
   servicios; sus colaboradores se inyectan desde `app/bootstrap.py`.
-- `app/architecture/`: contrato y grafo del Cloud Architecture Agent; valida
+- [`app.architecture`](../agents/3.%20architecture%20agent/backend/architecture/): contrato y grafo del Cloud Architecture Agent; valida
   recursos, decisiones, seguridad, supuestos de costo y selecciones baseline.
   Exige aprobación humana y no genera Terraform ni despliega recursos.
 - `app/persistence/`: SQL compartido, savers de checkpoints y bloqueo local.

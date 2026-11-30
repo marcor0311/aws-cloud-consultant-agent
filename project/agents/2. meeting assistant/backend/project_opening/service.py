@@ -19,7 +19,7 @@ class OpeningService:
         self.validate_files = validate_files
         self.validate_board = validate_board
 
-    def register(self, value):
+    def register(self, value, expected=None):
         request = OpeningRequest.model_validate(value, context={"stored_legacy": True})
         if len(request.files) not in {3, 6} and {f.name for f in request.files} != set(
             CORPORATE_FILENAMES
@@ -38,7 +38,7 @@ class OpeningService:
         source = self.repository.preparation_delivery(
             request.case_id, [f.model_dump() for f in request.files]
         )
-        record = self.repository.reserve(request)
+        record = self.repository.reserve(request, expected)
         return self.repository.accept_preparation(record, source)
 
     def queue(self):

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>Operación de agentes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../src/operations.css">
+  <script type="module" src="../src/rehearsal.js"></script>
+</head>
+<body>
+  <main class="frame">
+    <header class="page-header">
+      <h1>Operación de agentes</h1>
+      <span id="mode" class="mode">Mapa del proceso</span>
+      <span class="case-state" id="rehearsal-case" role="status"></span>
+    </header>
+
+    <section class="surface workflow" aria-labelledby="workflow-title">
+      <div class="section-heading map-heading">
+        <h2 id="workflow-title">Mapa de colaboración</h2>
+        <div class="legend" aria-label="Estados del mapa">
+          <span><i class="legend-active"></i>Agente activo</span>
+          <span><i class="legend-wait"></i>Espera a una persona</span>
+          <span><i class="legend-done"></i>Traspaso registrado</span>
+        </div>
+      </div>
+      <svg id="map" viewBox="0 0 1200 333" role="group" aria-label="Etapas del proceso"></svg>
+      <div id="human-task" class="human-task" hidden>
+        <p aria-live="polite"><strong id="human-name"></strong> <span id="human-action"></span></p>
+        <button id="respond-to-task" type="button">Responder</button>
+      </div>
+      <section class="stage-detail" id="stage-detail" aria-labelledby="detail-stage">
+        <div class="detail-heading">
+          <div><h3 id="detail-stage"></h3><p id="detail-owner"></p></div>
+          <button id="walkthrough-toggle" type="button" aria-controls="walkthrough" aria-expanded="false">Ver recorrido</button>
+        </div>
+        <div class="detail-grid">
+          <div><h4>Revisión humana</h4><p id="detail-review"></p></div>
+          <div><h4>Entrega</h4><p id="detail-output"></p></div>
+        </div>
+        <ol id="walkthrough" class="walkthrough" hidden></ol>
+      </section>
+    </section>
+
+    <p class="surface offline" id="offline">Para iniciar un expediente de prueba, ejecuta <code>make dashboard-e2e</code> y abre esta vista en ese servidor.</p>
+
+    <section id="rehearsal" class="workspace" aria-label="Ensayo de consultoría" hidden>
+      <section class="surface chat-panel" aria-labelledby="rehearsal-title">
+        <div class="section-heading">
+          <h2 id="rehearsal-title">Chat del expediente</h2>
+          <span class="muted" id="rehearsal-speaker"></span>
+        </div>
+        <div id="rehearsal-chat" role="log" aria-live="polite" aria-label="Conversación"></div>
+        <section id="rehearsal-confirmation" class="confirmation" aria-labelledby="confirmation-title" hidden>
+          <h3 id="confirmation-title">Apertura por confirmar</h3>
+          <dl id="rehearsal-plan"></dl>
+        </section>
+        <form id="rehearsal-form">
+          <label for="rehearsal-message">Mensaje</label>
+          <textarea id="rehearsal-message" rows="2" maxlength="10000" required></textarea>
+          <div class="compose-actions">
+            <p id="rehearsal-error" role="alert" hidden></p>
+            <button id="rehearsal-send" type="submit">Enviar <span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+      </section>
+
+      <aside class="side-panel" aria-label="Información del expediente">
+        <section class="surface info" aria-labelledby="mail-title">
+          <div class="section-heading"><h2 id="mail-title">Bandeja de prueba</h2></div>
+          <ul id="rehearsal-mail" class="records"></ul>
+        </section>
+        <section class="surface info" aria-labelledby="handoff-title">
+          <div class="section-heading"><h2 id="handoff-title">Traspasos</h2></div>
+          <ul id="rehearsal-handoffs" class="records"></ul>
+          <details id="rehearsal-review" hidden>
+            <summary>Insumos para revisión</summary>
+            <div id="rehearsal-package" class="review-package"></div>
+          </details>
+          <details id="rehearsal-receipt" hidden>
+            <summary>Recibo de Arquitectura</summary>
+            <dl id="rehearsal-delivery"></dl>
+          </details>
+        </section>
+      </aside>
+    </section>
+  </main>
+</body>
+</html>

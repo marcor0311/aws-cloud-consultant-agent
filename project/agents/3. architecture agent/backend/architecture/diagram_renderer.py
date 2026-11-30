@@ -8,12 +8,13 @@ import tempfile
 from pathlib import Path
 
 from app.architecture.topology import AWSDAC_VERSION
+from app.core.config import BACKEND_DIR
 
 
 class AwsDacRenderer:
     def __init__(self, executable: str | None = None):
         bundled = (
-            Path(__file__).resolve().parents[2]
+            BACKEND_DIR
             / "tools"
             / "awsdac"
             / f"v{AWSDAC_VERSION}"

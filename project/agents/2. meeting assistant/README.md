@@ -5,7 +5,7 @@ reunión, la presentación y la decisión ocurren fuera del agente. Stuart gesti
 la decisión desde un chat de IA conectado por MCP; el agente guía la conversación
 y solo crea recursos en GitHub después de una confirmación final.
 
-El runtime vive en `project/backend/app/project_opening/`. El grafo de apertura
+El runtime vive en [backend/project_opening/](backend/project_opening/). El grafo de apertura
 usa LangGraph y un checkpointer PostgreSQL. Esta carpeta conserva la entrada,
 las instrucciones y la plantilla del issue; no se importa como paquete Python.
 

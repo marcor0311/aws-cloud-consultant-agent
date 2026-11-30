@@ -7,6 +7,8 @@ unless requested. Read docs/architecture.md before changing component boundaries
   imports start with app; tests and requirements live in this component.
 - project/agents/1. calendar assistant: agent 1. Keep this folder name. Read its
   AGENTS.md. Domain rules must not import LiveKit, MCP, Google or backend code.
+- project/agents: stage-specific backend modules live in each numbered agent folder
+  under backend/. They retain their app.* imports and use the shared backend runtime.
 - project/frontend: virtual-office interface and static assets.
 - project/.env: non-sensitive local settings and CLOUD_CONSULTANT_SECRETS_DIR.
   Credentials and sessions live outside Git in ~/.config/aws-cloud-consultant-agent/dev/.
