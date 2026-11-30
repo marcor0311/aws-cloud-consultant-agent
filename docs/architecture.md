@@ -1,7 +1,7 @@
 # Arquitectura local del proyecto
 
-El repositorio contiene el backend, el agente de voz y la interfaz. La organización
-distingue el código implementado de las carpetas documentales de agentes pendientes.
+El repositorio contiene el backend compartido, los seis agentes y la interfaz.
+El código específico de cada etapa se organiza en la carpeta de su agente.
 Las seis etapas son estados del proceso y su número no determina los runtimes. Los datos conservan sus rutas originales; las credenciales locales se centralizan fuera del repositorio.
 
 ## Estructura de project/
@@ -19,8 +19,6 @@ project/
 │   │   ├── verification/       # Servicio OTP, contratos, schemas y repositorio
 │   │   ├── notifications/      # Correo OTP, adaptadores y plantilla
 │   │   ├── workflow/           # Grafo principal, reglas, servicio y runtime
-│   │   ├── preparation/        # Grafo de preparación, estado, nodos y servicio
-│   │   ├── project_opening/    # Agente 2: apertura aprobada, cola y entrega
 │   │   ├── persistence/        # SQL del proceso, checkpoints y exclusión local
 │   │   ├── integrations/       # Google, Slack, IA y proveedores ficticios
 │   │   ├── core/               # Rutas y validación común
@@ -31,14 +29,15 @@ project/
 ├── agents/
 │   ├── 1. calendar assistant/
 │   │   ├── src/                # Entrada, reglas, adaptadores y herramientas de voz
+│   │   ├── backend/preparation/ # Preparación ejecutiva coordinada por el backend
 │   │   ├── prompts/
 │   │   ├── demos/              # Runner de voz con modelo y transporte ficticios
 │   │   ├── tests/
 │   │   └── agent.json
-│   ├── 2. meeting assistant/    # Entrada, instrucciones y plantilla de apertura
-│   ├── 3. architecture agent/   # Responsabilidad documentada; runtime pendiente
-│   ├── 4. finops agent/         # Responsabilidad documentada; runtime pendiente
-│   ├── 5. terraform agent/      # Referencia al avance en backend/app/delivery
+│   ├── 2. meeting assistant/    # Apertura, MCP, instrucciones y plantilla
+│   ├── 3. architecture agent/   # Diseño y MCP
+│   ├── 4. finops agent/         # Costos y MCP
+│   ├── 5. terraform agent/      # Ingeniería, publicación, Terraform y emulador
 │   └── 6. project closure agent/ # Informe versionado y cierre condicionado
 ├── frontend/
 │   ├── office-dashboard.html
@@ -50,7 +49,8 @@ project/
 └── .env                        # Configuración no sensible y ruta privada
 ```
 
-Cada componente mantiene sus dependencias y pruebas. `docs/`, `references/`,
+El paquete Python `app` conserva los imports de los módulos de cada agente.
+El backend compartido conserva la composición, la persistencia y las pruebas de integración. `docs/`, `references/`,
 `scripts/`, `.github/`, `Makefile` e `issues.md` siguen en la raíz del repositorio.
 Los entornos virtuales, caches y metadatos de instalación están ignorados en Git.
 
@@ -268,7 +268,7 @@ Ver [operación y límites](../project/transcript-capture/README.md).
 
 `project/agents/2. meeting assistant` contiene identidad, instrucciones, plantilla
 fija del issue y la entrada de ejecución. Su runtime está en
-`backend/app/project_opening/`: modelos y servicio independientes de proveedores,
+[código de apertura](../project/agents/2.%20meeting%20assistant/backend/project_opening/): modelos y servicio independientes de proveedores,
 grafos LangGraph con dependencias inyectadas y MCP por STDIO o Streamable HTTP
 local protegido con Bearer para el Secure MCP Tunnel.
 `bootstrap.create_opening_runtime` compone el runtime con PostgreSQL obligatorio.

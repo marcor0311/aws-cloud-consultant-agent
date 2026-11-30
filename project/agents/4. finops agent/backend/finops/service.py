@@ -10,6 +10,7 @@ from app.architecture.corrections import FinOpsCorrectionRequest
 from app.architecture.metrics import FinOpsHandoffAcceptance
 from app.architecture.models import ArchitectureFinOpsHandoff
 from app.architecture.service import ArchitectureService
+from app.core.config import BACKEND_DIR
 from app.finops.analysis import FinOpsEconomicAnalyzer
 from app.finops.calculator import PricingCalculatorPreparer
 from app.finops.engineering_delivery import (
@@ -131,9 +132,7 @@ class FinOpsService:
         self.preparer = PricingCalculatorPreparer()
         self.analyzer = FinOpsEconomicAnalyzer()
         self.actor_id = actor_id
-        self.output_dir = Path(
-            output_dir or Path(__file__).resolve().parents[2] / "data" / "finops"
-        )
+        self.output_dir = Path(output_dir or BACKEND_DIR / "data" / "finops")
         self.workbooks = ForecastWorkbookGenerator()
 
     @staticmethod

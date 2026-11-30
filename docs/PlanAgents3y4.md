@@ -83,9 +83,9 @@ Se adopta la siguiente separación contractual:
 | Nivel | Autoridad | Estados actuales relevantes | Qué demuestra |
 | --- | --- | --- | --- |
 | Proceso global | `app/workflow/` | `awaiting_meeting`, `awaiting_transcript`, `preparing`, `awaiting_deliverable`, `awaiting_review`, `completed`, `declined`, `cancelled` | Etapa 1–6, iteración, revisión y transición permitida |
-| Apertura del agente 2 | `app/project_opening/` | `queued`, `board_approved`, `repository_ready`, `documents_ready`, `awaiting_initial_structure_merge`, `initial_structure_merged`, `awaiting_architect_access`, `issue_ready`, `delivered` | Creación y conciliación del proyecto, PR inicial, issue y handoff |
-| Arquitectura del agente 3 | `app/architecture/` | `awaiting_review`, `blocked_for_finops_inputs`, `ready_for_finops`, `finops_changes_requested` | Revisión arquitectónica, aprobación exacta y posibilidad de entregar a FinOps |
-| FinOps del agente 4 | `app/finops/` | recepción `received`; planes `ready`, `partial` o `blocked`; evidencia `verified`, `partial` o `unverified`; análisis `ready_for_decision`, `partial` o `blocked` | Recepción, cobertura y estado económico, separados de la decisión autorizada |
+| Apertura del agente 2 | `app.project_opening` | `queued`, `board_approved`, `repository_ready`, `documents_ready`, `awaiting_initial_structure_merge`, `initial_structure_merged`, `awaiting_architect_access`, `issue_ready`, `delivered` | Creación y conciliación del proyecto, PR inicial, issue y handoff |
+| Arquitectura del agente 3 | `app.architecture` | `awaiting_review`, `blocked_for_finops_inputs`, `ready_for_finops`, `finops_changes_requested` | Revisión arquitectónica, aprobación exacta y posibilidad de entregar a FinOps |
+| FinOps del agente 4 | `app.finops` | recepción `received`; planes `ready`, `partial` o `blocked`; evidencia `verified`, `partial` o `unverified`; análisis `ready_for_decision`, `partial` o `blocked` | Recepción, cobertura y estado económico, separados de la decisión autorizada |
 | GitHub externo | recibos tipados | issue, commit, PR `open`, review `approved`, issue `closed`, merge commit | Evidencia remota; nunca sustituye por sí sola una transición global |
 
 La identidad de referencia para la adaptación es el repositorio local:

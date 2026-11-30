@@ -5,6 +5,8 @@ on:
       - '.github/workflows/aws-emulator.yml'
       - 'project/agents/5. terraform agent/Dockerfile'
       - 'project/backend/app/delivery/**'
+      - 'project/backend/app/__init__.py'
+      - 'project/agents/*/backend/**'
       - 'project/backend/app/persistence/delivery.py'
       - 'project/backend/app/persistence/migrations/**'
       - 'project/backend/app/integrations/delivery_pdf.py'
@@ -91,8 +93,8 @@ jobs:
           PY
       - name: Revisar estilo de los archivos afectados
         run: |
-          python -m ruff check app/delivery/emulator.py tests/test_delivery.py
-          python -m ruff format --check app/delivery/emulator.py tests/test_delivery.py
+          python -m ruff check --config pyproject.toml "../agents/5. terraform agent/backend/delivery/emulator.py" tests/test_delivery.py
+          python -m ruff format --check --config pyproject.toml "../agents/5. terraform agent/backend/delivery/emulator.py" tests/test_delivery.py
       - name: Regresión existente con delivery-1
         if: matrix.fixture == 'delivery-1'
         run: python -m pytest tests/test_delivery.py -q --junitxml="$EVIDENCE_DIR/regression.xml"

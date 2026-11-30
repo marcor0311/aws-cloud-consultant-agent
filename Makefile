@@ -119,8 +119,8 @@ test-agent:
 check:
 	"$(BACKEND_DIR)/.venv/bin/ruff" check project/transcript-capture/prepare.py
 	"$(BACKEND_DIR)/.venv/bin/ruff" format --check project/transcript-capture/prepare.py
-	cd "$(BACKEND_DIR)" && .venv/bin/ruff format --check app tests
-	cd "$(BACKEND_DIR)" && .venv/bin/ruff check app tests
+	cd "$(BACKEND_DIR)" && .venv/bin/ruff format --check --config pyproject.toml app ../agents/[1-6].*/backend tests
+	cd "$(BACKEND_DIR)" && .venv/bin/ruff check --config pyproject.toml app ../agents/[1-6].*/backend tests
 	cd "$(AGENT_DIR)" && uv run --locked ruff format --check src tests demos
 	cd "$(AGENT_DIR)" && uv run --locked ruff check src tests demos
 

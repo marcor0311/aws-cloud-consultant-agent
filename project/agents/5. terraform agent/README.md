@@ -12,13 +12,13 @@ locales y un PR para revisión y aprobación del arquitecto.
 Existe un avance determinista en el nodo `engineering_agent` de
 [delivery/workflow.py](../../backend/app/delivery/workflow.py). Valida coherencia
 de insumos simulados, prepara archivos Terraform S3 y persiste la entrega en
-PostgreSQL. Su código permanece en el backend y esta carpeta no lo duplica.
+PostgreSQL. El grafo de demostración comparte los contratos del backend.
 
 El runner de AWS Emulator ya permite el ciclo Terraform, seguridad, políticas y
 limpieza para S3/KMS; conserva su alcance de demostración. Ver
 [validación existente](../../../docs/validacion-aws-emulator.md).
 
-El incremento de recepción en `app/delivery/engineering.py` recibe paquetes
+El incremento de recepción en [backend/delivery/engineering.py](backend/delivery/engineering.py) recibe paquetes
 versionados, contrasta decisiones registradas de Arquitectura/FinOps y conserva
 archivos y hashes. Importa evidencias por corrida y commit, con resultados,
 versiones e intervalos técnicos en PostgreSQL. CLI y MCP privados permiten

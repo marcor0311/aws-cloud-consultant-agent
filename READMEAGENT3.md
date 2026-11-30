@@ -182,19 +182,19 @@ Esta carpeta contiene resultados generados, no código fuente del agente.
 
 | Ruta | Función |
 | --- | --- |
-| `project/backend/app/architecture/models.py` | Modelos Pydantic del contrato de entrada, recursos, módulos, ADRs, seguridad y costos. |
-| `project/backend/app/architecture/economics.py` | Contrato económico, unidades, procedencia, consumos y reglas de bloqueo. |
-| `project/backend/app/architecture/corrections.py` | Contrato versionado de correcciones solicitadas por FinOps. |
-| `project/backend/app/architecture/metrics.py` | Contrato tipado de aceptación FinOps y frontera de métricas. |
-| `project/backend/app/architecture/project_repository.py` | Contrato agente 2 → 3, lectura Git fijada a commit y publicación local versionada. |
-| `project/backend/app/architecture/state.py` | Estado serializable conservado por LangGraph. |
-| `project/backend/app/architecture/catalog.py` | Lectura y validación del repositorio de módulos baseline. |
-| `project/backend/app/architecture/nodes.py` | Nodos de validación, revisión humana y handoff. |
-| `project/backend/app/architecture/graph.py` | Topología del grafo LangGraph especializado. |
-| `project/backend/app/architecture/service.py` | Versiones, aprobación exacta, persistencia y coordinación con el workflow general. |
-| `project/backend/app/architecture/mcp_server.py` | Servidor MCP dedicado que Codex inicia por STDIO. |
-| `project/backend/app/architecture/demo.py` | Demostración local visible del flujo del agente. |
-| `project/backend/app/architecture/__init__.py` | Declaración del paquete Python. |
+| `project/agents/3. architecture agent/backend/architecture/models.py` | Modelos Pydantic del contrato de entrada, recursos, módulos, ADRs, seguridad y costos. |
+| `project/agents/3. architecture agent/backend/architecture/economics.py` | Contrato económico, unidades, procedencia, consumos y reglas de bloqueo. |
+| `project/agents/3. architecture agent/backend/architecture/corrections.py` | Contrato versionado de correcciones solicitadas por FinOps. |
+| `project/agents/3. architecture agent/backend/architecture/metrics.py` | Contrato tipado de aceptación FinOps y frontera de métricas. |
+| `project/agents/3. architecture agent/backend/architecture/project_repository.py` | Contrato agente 2 → 3, lectura Git fijada a commit y publicación local versionada. |
+| `project/agents/3. architecture agent/backend/architecture/state.py` | Estado serializable conservado por LangGraph. |
+| `project/agents/3. architecture agent/backend/architecture/catalog.py` | Lectura y validación del repositorio de módulos baseline. |
+| `project/agents/3. architecture agent/backend/architecture/nodes.py` | Nodos de validación, revisión humana y handoff. |
+| `project/agents/3. architecture agent/backend/architecture/graph.py` | Topología del grafo LangGraph especializado. |
+| `project/agents/3. architecture agent/backend/architecture/service.py` | Versiones, aprobación exacta, persistencia y coordinación con el workflow general. |
+| `project/agents/3. architecture agent/backend/architecture/mcp_server.py` | Servidor MCP dedicado que Codex inicia por STDIO. |
+| `project/agents/3. architecture agent/backend/architecture/demo.py` | Demostración local visible del flujo del agente. |
+| `project/agents/3. architecture agent/backend/architecture/__init__.py` | Declaración del paquete Python. |
 
 ### Integración con el backend existente
 

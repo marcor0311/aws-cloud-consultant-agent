@@ -11,12 +11,12 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from app.architecture.catalog import BaselineCatalog
 from app.architecture.graph import build_graph
 from app.architecture.service import ArchitectureService
+from app.core.config import BACKEND_DIR
 from app.integrations.langgraph import LangGraphExecution
 
-BACKEND = Path(__file__).resolve().parents[2]
-WORKSPACE = Path(__file__).resolve().parents[5]
-DEFAULT_INPUT = BACKEND / "examples" / "architecture-1.json"
-DEFAULT_OUTPUT = BACKEND / "data" / "architecture-demo"
+WORKSPACE = BACKEND_DIR.parents[2]
+DEFAULT_INPUT = BACKEND_DIR / "examples" / "architecture-1.json"
+DEFAULT_OUTPUT = BACKEND_DIR / "data" / "architecture-demo"
 BASELINES = WORKSPACE / "aws-cloud-consultant-baseline-modules"
 
 

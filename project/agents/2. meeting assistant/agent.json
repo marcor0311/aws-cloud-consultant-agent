@@ -3,7 +3,7 @@
   "name": "Meeting Assistant",
   "id": "meeting_assistant",
   "stage": "executive_prioritization",
-  "runtime": "backend/app/project_opening",
+  "runtime": "agents/2. meeting assistant/backend/project_opening",
   "orchestration": "LangGraph",
   "persistence": "PostgreSQL: WORKFLOW_DATABASE_URL",
   "authentication": "Sign in with ChatGPT",

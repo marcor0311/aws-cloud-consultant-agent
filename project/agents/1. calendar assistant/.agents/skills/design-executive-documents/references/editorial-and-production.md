@@ -19,7 +19,7 @@ Rutas desde la raíz del repositorio:
 | --- | --- |
 | `project/backend/fixtures/nike-maraton-cr/transcript.json` | Reunión ficticia editable solo dentro de la autorización recibida |
 | `project/backend/fixtures/nike-maraton-cr/content.json` | Hechos, acuerdos, propuesta de consultoría y lectura ejecutiva |
-| `project/backend/app/preparation/insumos.py` | Contratos y validación de evidencia; no diseño visual |
+| `project/agents/1. calendar assistant/backend/preparation/insumos.py` | Contratos y validación de evidencia; no diseño visual |
 | `project/backend/app/integrations/insumos_export.py` | Maquetación ReportLab y composición HTML |
 | `project/backend/app/integrations/insumos_assets/` | Fuentes, imagen del caso, CSS de escenario y plantilla HTML |
 | `scripts/build-playbook.py` | Vista integrada de los archivos realmente generados |
