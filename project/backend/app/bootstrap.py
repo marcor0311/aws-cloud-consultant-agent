@@ -356,6 +356,8 @@ def create_runtime(
                     settings.openai_model,
                     store,
                     allow_inference=settings.inference_enabled,
+                    max_output_tokens=settings.preparation_max_output_tokens,
+                    max_attempts=settings.preparation_max_attempts,
                 )
             elif drafter is None:
                 drafter = OpenAIPreparer(

@@ -88,13 +88,15 @@ const AGENTS = [
 ];
 
 const QUESTIONS = {
-  schedule: ["Cliente", "Indica día y hora para la cita."],
+  identify: ["Cliente", "Indica tu código de cliente."],
+  confirm_client: ["Cliente", "Confirma el código de cliente."],
   verify: ["Cliente", "Ingresa el código de la bandeja."],
-  slot: ["Cliente", "Elige otro horario."],
+  slot: ["Cliente", "Indica día y hora para la cita."],
   confirm_slot: ["Cliente", "Confirma el horario ofrecido."],
   meeting: ["Cliente", "Escribe las necesidades de la reunión."],
   review: ["Stuart", "Revisa y aprueba los insumos."],
   script: ["Stuart", "Revisa y aprueba el guion."],
+  board: ["Junta directiva", "Registra los cuatro votos de prueba."],
   direction: ["Stuart", "Registra la decisión o confirma la apertura."],
 };
 
@@ -234,9 +236,14 @@ function paintRoute(route, transferred, animate) {
 
 export function renderMap(state, {animate = false, busy = false} = {}) {
   const previous = current;
-  current = state.receipt ? 2 : state.stage === "direction" || state.outcome ? 1 : 0;
+  current = state.receipt ? 2 : ["board", "direction"].includes(state.stage) || state.outcome ? 1 : 0;
+  if (state.mode === "live") current = Math.max(0, Math.min(5, state.process_stage - 1));
   const stopped = state.outcome === "rejected" || state.outcome === "cancelled";
-  const question = stopped || busy ? null : QUESTIONS[state.stage];
+  let question = stopped || busy ? null : QUESTIONS[state.stage];
+  if (state.mode === "live" && !busy) {
+    if (state.stage === "verify") question = ["Cliente", "Ingresa el código recibido por Gmail."];
+    if (state.stage === "meeting") question = null;
+  }
   const handoffs = new Set(state.handoffs.map((handoff) => `${handoff.from_phase}:${handoff.to_phase}`));
 
   nodes.forEach(({node, person, link, state: label}, index) => {

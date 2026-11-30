@@ -12,15 +12,10 @@
 </head>
 <body>
   <main class="frame">
-    <header class="page-header">
-      <h1>Operación de agentes</h1>
-      <span id="mode" class="mode">Mapa del proceso</span>
-      <span class="case-state" id="rehearsal-case" role="status"></span>
-    </header>
-
+    <span class="case-state" id="rehearsal-case" role="status"></span>
     <section class="surface workflow" aria-labelledby="workflow-title">
       <div class="section-heading map-heading">
-        <h2 id="workflow-title">Mapa de colaboración</h2>
+        <h1 id="workflow-title">Mapa de colaboración</h1>
         <div class="legend" aria-label="Estados del mapa">
           <span><i class="legend-active"></i>Agente activo</span>
           <span><i class="legend-wait"></i>Espera a una persona</span>
@@ -53,7 +48,18 @@
           <h2 id="rehearsal-title">Chat del expediente</h2>
           <span class="muted" id="rehearsal-speaker"></span>
         </div>
+        <p id="rehearsal-client" class="demo-code" hidden>Código de cliente para el ensayo <code id="rehearsal-client-code"></code></p>
         <div id="rehearsal-chat" role="log" aria-live="polite" aria-label="Conversación"></div>
+        <section id="rehearsal-board" class="confirmation" aria-labelledby="board-title" hidden>
+          <h3 id="board-title">Junta directiva de prueba</h3>
+          <p id="rehearsal-vote-count" role="status"></p>
+          <ul id="rehearsal-votes" class="vote-list"></ul>
+        </section>
+        <form id="rehearsal-assignment" class="confirmation" hidden>
+          <label for="rehearsal-architect">Arquitecto disponible</label>
+          <select id="rehearsal-architect" required></select>
+          <button type="submit">Seleccionar arquitecto</button>
+        </form>
         <section id="rehearsal-confirmation" class="confirmation" aria-labelledby="confirmation-title" hidden>
           <h3 id="confirmation-title">Apertura por confirmar</h3>
           <dl id="rehearsal-plan"></dl>
@@ -62,16 +68,30 @@
           <label for="rehearsal-message">Mensaje</label>
           <textarea id="rehearsal-message" rows="2" maxlength="10000" required></textarea>
           <div class="compose-actions">
-            <p id="rehearsal-error" role="alert" hidden></p>
             <button id="rehearsal-send" type="submit">Enviar <span aria-hidden="true">↗</span></button>
+            <button id="rehearsal-approve" type="button" hidden></button>
           </div>
         </form>
+        <p id="rehearsal-error" role="alert" hidden></p>
+        <p id="rehearsal-progress" role="status" hidden></p>
       </section>
 
       <aside class="side-panel" aria-label="Información del expediente">
-        <section class="surface info" aria-labelledby="mail-title">
+        <section id="rehearsal-activity" class="surface info agent-activity" aria-labelledby="activity-title" hidden>
+          <div class="section-heading"><h2 id="activity-title">Actividad en vivo</h2></div>
+          <p id="rehearsal-activity-agent" class="muted"></p>
+          <p id="rehearsal-activity-empty" class="muted">A la espera del primer evento.</p>
+          <ol id="rehearsal-events" role="log" aria-label="Pasos de la operación" aria-live="polite"></ol>
+        </section>
+        <section id="rehearsal-mail-panel" class="surface info" aria-labelledby="mail-title">
           <div class="section-heading"><h2 id="mail-title">Bandeja de prueba</h2></div>
           <ul id="rehearsal-mail" class="records"></ul>
+        </section>
+        <section id="rehearsal-live-panel" class="surface info" aria-labelledby="live-title" hidden>
+          <div class="section-heading"><h2 id="live-title">Expediente en vivo</h2></div>
+          <p id="rehearsal-live-status" role="status"></p>
+          <a id="rehearsal-meet" target="_blank" rel="noopener" hidden>Abrir Google Meet</a>
+          <ul id="rehearsal-documents" class="records"></ul>
         </section>
         <section class="surface info" aria-labelledby="handoff-title">
           <div class="section-heading"><h2 id="handoff-title">Traspasos</h2></div>
@@ -83,6 +103,10 @@
           <details id="rehearsal-receipt" hidden>
             <summary>Recibo de Arquitectura</summary>
             <dl id="rehearsal-delivery"></dl>
+            <details>
+              <summary>Ver contenido del issue</summary>
+              <pre id="rehearsal-issue"></pre>
+            </details>
           </details>
         </section>
       </aside>

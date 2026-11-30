@@ -16,7 +16,8 @@ help:
 	@echo "make agent2-login   Iniciar sesión con ChatGPT para el agente 2"
 	@echo "make workflow       Iniciar el único worker local de LangGraph"
 	@echo "make frontend       Servir las interfaces estáticas (puerto 8765)"
-	@echo "make dashboard-e2e  Abrir Operación de agentes y ensayar el flujo"
+	@echo "make dashboard-e2e  Abrir Operación de agentes con integraciones reales"
+	@echo "make dashboard-offline  Ejecutar el ensayo con proveedores ficticios"
 	@echo "make preparation-mcp  Iniciar el MCP local de preparación (STDIO)"
 	@echo "make prepare CASE=<id> Consultar documentos y progreso mediante MCP STDIO"
 	@echo "make preparation-http MCP de preparación para el túnel (localhost:8769/mcp)"
@@ -170,6 +171,9 @@ MOCK_BOARD ?= 0
 agent2-live:
 	cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.cli.agent2_live $(if $(CASE),--case "$(CASE)",) --model "$(MODEL)" --allow-inference $(if $(filter 1,$(MOCK_BOARD)),--mock-board,) $(if $(EXECUTION_ID),--execution-id "$(EXECUTION_ID)",)
 
-.PHONY: dashboard-e2e
+.PHONY: dashboard-e2e dashboard-offline
 dashboard-e2e:
-	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.demos.dashboard
+	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.demos.dashboard $(if $(DASHBOARD_PORT),--port "$(DASHBOARD_PORT)") $(if $(CASE),--case "$(CASE)")
+
+dashboard-offline:
+	@cd "$(BACKEND_DIR)" && $(BACKEND_PYTHON) -m app.demos.dashboard --offline
