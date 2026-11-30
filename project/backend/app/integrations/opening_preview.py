@@ -69,10 +69,11 @@ def simulate_board_approval(board, case_id, choices=None):
 
 
 class PreviewGitHub:
-    def __init__(self, directory):
+    def __init__(self, directory, *, handoff_contract=False):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.calls = []
+        self.handoff_contract = handoff_contract
 
     def save(self, name, value):
         (self.directory / name).write_text(
@@ -81,12 +82,10 @@ class PreviewGitHub:
 
     def ensure_repository(self, record):
         self.calls.append("repository")
+        host = "github.com" if self.handoff_contract else "github.invalid"
         result = {
-            "id": 0,
-            "url": "https://github.invalid/"
-            + record["owner"]
-            + "/"
-            + record["repository_name"],
+            "id": record["project_number"] if self.handoff_contract else 0,
+            "url": f"https://{host}/{record['owner']}/{record['repository_name']}",
             "full_name": record["owner"] + "/" + record["repository_name"],
             "default_branch": "main",
         }
@@ -116,15 +115,17 @@ class PreviewGitHub:
 
     def merge_initial_structure(self, record):
         self.calls.append("initial_structure_pr")
+        branch = "docs/initial-structure"
         result = {
             "number": 1,
             "url": record["repository"]["url"] + "/pull/1",
-            "branch": "docs/initial-structure",
             "merged": True,
             "merge_sha": record["commit"]["sha"],
         }
-        self.save("pull-request-preview.json", {"mode": "preview", **result})
-        return result
+        self.save(
+            "pull-request-preview.json", {"mode": "preview", "branch": branch, **result}
+        )
+        return result if self.handoff_contract else {**result, "branch": branch}
 
     def assign_architecture(self, record, body, template):
         self.calls.append("architect")

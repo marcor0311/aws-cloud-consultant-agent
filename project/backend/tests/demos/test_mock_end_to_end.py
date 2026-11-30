@@ -136,34 +136,68 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
             send.click()
             expect(receive).to_contain_text(expected, timeout=30000)
 
-        turn("Quiero una reunión el lunes a las 10:30", "Envié el código")
+        def click(name, expected):
+            page.get_by_role("button", name=name).click()
+            expect(receive).to_contain_text(expected, timeout=30000)
+
+        client_code = page.locator("#rehearsal-client-code").inner_text()
+        turn(client_code, "¿Es correcto?")
         mail = page.locator("#rehearsal-mail")
+        expect(mail).to_contain_text("Sin mensajes")
+        click("Confirmar código", "Envié el código")
         expect(mail).to_contain_text("Código de verificación")
         code = mail.inner_text().split()[-1]
         assert code.isdigit() and len(code) == 6
-        turn(code, "Disponible el 2026-11-09 a las 10:30")
-        turn("sí", "Cita agendada")
+        turn(code, "Correo verificado")
+        turn(
+            "Quiero una reunión el lunes a las 10:30",
+            "Disponible el 2026-11-09 a las 10:30",
+        )
+        expect(mail).not_to_contain_text("Invitación de calendario")
+        click("Confirmar cita", "Cita agendada")
         expect(mail).to_contain_text("Invitación de calendario")
         turn(need, "Preparé los insumos")
-        page.get_by_text("Insumos para revisión").click()
         expect(page.locator("#rehearsal-package")).to_contain_text(need)
-        turn("sí", "Preparé el guion")
-        turn("sí", "¿Dirección aprobó")
+        page.get_by_text("Vista previa de la presentación").click()
+        expect(page.locator("#rehearsal-package")).to_contain_text(
+            "Necesidades del cliente"
+        )
+        revised = "Preparar un sistema de inventario para las dos tiendas."
+        turn(revised, "Guardé el ajuste")
+        expect(page.locator("#rehearsal-package")).to_contain_text(revised)
+        click("Aprobar presentación", "Preparé el guion")
+        click("Aprobar guion y entregar", "Dirección recibió los insumos aprobados")
         expect(stages.nth(1)).to_have_attribute("aria-current", "step")
-        expect(page.locator("#human-name")).to_have_text("Stuart")
+        expect(page.locator("#human-name")).to_have_text("Junta directiva")
         expect(page.locator(".connector").nth(0)).to_have_attribute(
             "data-transferred", "true"
         )
-        turn("sí", "¿En qué posición")
+        bypass = page.request.post(
+            url + "/rehearsal/chat", data={"text": "sí"}, headers={"Origin": url}
+        )
+        assert bypass.status == 409
+        for i, member in enumerate(("Presidencia", "Finanzas", "Operaciones"), 1):
+            click(f"{member}: votar Sí", f"Votos registrados: {i} de 4")
+            assert page.request.get(url + "/rehearsal/state").json()["receipt"] is None
+        click("Tecnología: votar Sí", "¿En qué posición")
+        expect(page.locator("#rehearsal-vote-count")).to_have_text(
+            "4 de 4 votos registrados"
+        )
         turn("1", "¿Cuál es el presupuesto")
         turn("18000", "¿Qué usuario de GitHub")
-        turn("arquitecto-demo", "¿Confirmas que registre la aprobación")
+        page.get_by_label("Arquitecto disponible").select_option("arquitecta-demo")
+        click("Seleccionar arquitecto", "¿Confirmas que registre la aprobación")
         expect(
             page.get_by_role("heading", name="Apertura por confirmar")
         ).to_be_visible()
-        expect(page.locator("#rehearsal-plan")).to_contain_text("arquitecto-demo")
+        expect(page.locator("#rehearsal-plan")).to_contain_text("arquitecta-demo")
         assert page.request.get(url + "/rehearsal/state").json()["receipt"] is None
-        turn("sí", "El agente 2 entregó a Arquitectura")
+        with page.expect_response(
+            lambda response: response.url == url + "/rehearsal/chat"
+        ) as completion:
+            page.get_by_role("button", name="Confirmar apertura").click()
+        assert completion.value.ok, completion.value.text()
+        expect(receive).to_contain_text("El agente 2 entregó a Arquitectura")
         expect(stages.nth(2)).to_have_attribute("aria-current", "step")
         expect(page.locator("#human-task")).to_be_hidden()
         expect(page.locator(".connector").nth(1)).to_have_attribute(
@@ -173,8 +207,11 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
         receipt = result["receipt"]
         assert receipt["case_id"] == result["case_id"]
         assert receipt["is_fictitious"] is True
-        assert receipt["architecture_issue"]["assignee"] == "arquitecto-demo"
+        assert receipt["architecture_issue"]["assignee"] == "arquitecta-demo"
+        assert revised in receipt["work"]["context"]
         assert need in receipt["work"]["scope"]
+        page.get_by_text("Ver contenido del issue").click()
+        expect(page.locator("#rehearsal-issue")).to_contain_text(need)
         assert {"initial_meeting", "preparation", "stage-2", "architecture"} <= {
             step["to_phase"] for step in result["handoffs"]
         }

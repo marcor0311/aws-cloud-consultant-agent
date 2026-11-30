@@ -2,29 +2,35 @@
 
 import argparse
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import mkdtemp
 from threading import Lock
 
 import uvicorn
+from anyio.from_thread import start_blocking_portal
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.bootstrap import create_runtime
 from app.clients.repository import ClientRepository
 from app.core.config import PROJECT_DIR
 from app.demos.dashboard_flow import DashboardFlow, draft_rehearsal
-from app.demos.workflow import local_server, mock_backend
+from app.demos.workflow import calendar_environment, local_server, mock_backend
 from app.persistence.checkpoints import open_checkpointer
 from app.workflow.settings import WorkflowSettings
 
 
 class Message(BaseModel):
     text: str = Field(min_length=1, max_length=10000)
+
+
+class Vote(BaseModel):
+    member: str = Field(min_length=1, max_length=40)
+    approve: StrictBool
 
 
 def dashboard(flow):
@@ -42,16 +48,29 @@ def dashboard(flow):
         with lock:
             return flow.snapshot()
 
+    def check_origin(request):
+        if request.headers.get("origin") != str(request.base_url).rstrip("/"):
+            raise HTTPException(403, "Abre el ensayo desde el dashboard local.")
+
     @app.post("/rehearsal/chat")
     def chat(message: Message, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        if request.headers.get("origin") != str(request.base_url).rstrip("/"):
-            raise HTTPException(403, "Abre el ensayo desde el dashboard local.")
+        check_origin(request)
         if not message.text.strip():
             raise HTTPException(422, "Escribe un mensaje.")
         with lock:
             try:
                 return flow.send(message.text)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+
+    @app.post("/rehearsal/vote")
+    def vote(message: Vote, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        check_origin(request)
+        with lock:
+            try:
+                return flow.vote(message.member, message.approve)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
 
@@ -77,9 +96,15 @@ def rehearsal(directory, *, now=None):
         with (
             local_server(mock_backend(runtime, registry, mailbox)) as url,
             open_checkpointer(settings.checkpoint_url) as saver,
+            start_blocking_portal() as portal,
+            ExitStack() as sessions,
         ):
             runtime.mock_clock.move_to(time.time() if now is None else now)
-            yield dashboard(DashboardFlow(runtime, registry, mailbox, url, saver))
+            env = calendar_environment(runtime, url, mailbox)
+            env["CLOUD_CONSULTANT_SECRETS_DIR"] = str(directory / "demo-secrets")
+            yield dashboard(
+                DashboardFlow(runtime, registry, mailbox, saver, portal, sessions, env)
+            )
     finally:
         runtime.close()
 

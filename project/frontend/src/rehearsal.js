@@ -23,6 +23,9 @@ const panel = document.getElementById("rehearsal");
 const form = byId("form");
 const field = byId("message");
 const send = byId("send");
+const approve = byId("approve");
+const assignment = byId("assignment");
+const architect = byId("architect");
 const error = byId("error");
 const chat = byId("chat");
 const localDate = new Intl.DateTimeFormat("es-CR", {
@@ -31,6 +34,13 @@ const localDate = new Intl.DateTimeFormat("es-CR", {
   timeZone: "America/Costa_Rica",
 });
 const money = new Intl.NumberFormat("es-CR", {style: "currency", currency: "USD"});
+const APPROVAL_LABELS = {
+  confirm_client: "Confirmar código",
+  confirm_slot: "Confirmar cita",
+  review: "Aprobar presentación",
+  script: "Aprobar guion y entregar",
+  confirm_creation: "Confirmar apertura",
+};
 let currentState;
 let waiting = false;
 
@@ -75,6 +85,14 @@ function showPackage(draft) {
   const list = element("ul");
   for (const need of draft.needs) list.append(element("li", need.text));
   byId("package").replaceChildren(element("p", draft.summary), list);
+  const slides = element("details");
+  slides.append(element("summary", "Vista previa de la presentación"));
+  for (const slide of draft.presentation) {
+    const bullets = element("ul");
+    for (const bullet of slide.bullets) bullets.append(element("li", bullet));
+    slides.append(element("h4", slide.title), bullets);
+  }
+  byId("package").append(slides);
   if (!draft.speaker_notes) return;
   const notes = element("details");
   notes.append(element("summary", "Guion de presentación"), element("pre", draft.speaker_notes));
@@ -82,15 +100,44 @@ function showPackage(draft) {
 }
 
 function agentName(state) {
-  return state.stage === "direction" || state.outcome ? "Agente 2 · Apertura" : "Agente 1 · Engagement";
+  return ["board", "direction"].includes(state.stage) || state.outcome
+    ? "Agente 2 · Apertura" : "Agente 1 · Engagement";
+}
+
+function showBoard(state) {
+  byId("board").hidden = !state.board;
+  if (!state.board) return;
+  const count = state.board.filter((member) => member.choice).length;
+  byId("vote-count").textContent = `${count} de ${state.board.length} votos registrados`;
+  const rows = state.board.map(({id, name, choice}) => {
+    const row = element("li");
+    row.append(element("strong", name));
+    if (choice) {
+      row.append(element("span", choice === "approve" ? "Sí" : "No", "vote-status"));
+    } else {
+      for (const [label, value] of [["Sí", "yes"], ["No", "no"]]) {
+        const button = element("button", label);
+        button.type = "button";
+        button.dataset.member = id;
+        button.dataset.vote = value;
+        button.setAttribute("aria-label", `${name}: votar ${label}`);
+        row.append(button);
+      }
+    }
+    return row;
+  });
+  byId("votes").replaceChildren(...rows);
 }
 
 function showStatus(state, animate = false) {
+  const previous = currentState;
   currentState = state;
   renderMap(state, {animate});
   byId("case").textContent = state.case_id ? `Expediente ${state.case_id.slice(0, 8)}` : "";
   byId("case").title = state.case_id || "";
   byId("speaker").textContent = agentName(state);
+  byId("client").hidden = !["identify", "confirm_client"].includes(state.stage);
+  byId("client-code").textContent = state.demo_client_code;
   renderRecords(byId("mail"), state.mail.map((mail) => {
     const code = mail.subject === "Código de verificación";
     return {title: mail.subject, text: code ? mail.body : localDate.format(new Date(mail.body)), code};
@@ -105,6 +152,17 @@ function showStatus(state, animate = false) {
     };
   }), "Sin traspasos registrados");
   showPackage(state.package);
+  if (state.stage === "review" || state.stage === "script") byId("review").open = true;
+  showBoard(state);
+  assignment.hidden = state.architects.length === 0;
+  if (!assignment.hidden) {
+    const options = state.architects.map(({login, name}) => {
+      const option = element("option", `${name} · @${login}`);
+      option.value = login;
+      return option;
+    });
+    architect.replaceChildren(...options);
+  }
   const plan = state.confirmation;
   byId("confirmation").hidden = !plan;
   if (plan) {
@@ -125,18 +183,27 @@ function showStatus(state, animate = false) {
     renderFields(byId("delivery"), [
       ["Arquitecto", receipt.architecture_issue.assignee],
       ["Issue", `#${receipt.architecture_issue.number} · ${receipt.architecture_issue.title}`],
-      ["Repositorio", receipt.repository.full_name],
+      ["Repositorio de prueba", receipt.repository.full_name],
       ["Revisión", receipt.approved_package.revision],
       ["Archivos", receipt.inputs.length],
     ]);
+    byId("issue").textContent = state.issue_body;
+    if (!previous?.receipt) byId("receipt").open = true;
   }
   field.placeholder = {
-    schedule: "Ej. el lunes a las 10:30",
+    identify: "Escribe el código de cliente",
     verify: "Código de la bandeja",
+    slot: "Ej. el lunes a las 10:30",
     meeting: "Una necesidad del negocio por línea",
+    review: "Para modificarlo, escribe el resumen revisado",
+    script: "Para modificarlo, escribe el guion revisado",
   }[state.stage] || "Escribe tu respuesta";
-  field.disabled = state.stage === "completed";
+  form.hidden = ["board", "completed"].includes(state.stage) || !assignment.hidden;
+  field.disabled = form.hidden;
   send.disabled = field.disabled;
+  const approvalLabel = APPROVAL_LABELS[state.stage] || (plan && APPROVAL_LABELS.confirm_creation);
+  approve.hidden = !approvalLabel;
+  approve.textContent = approvalLabel || "";
 }
 
 async function initialize() {
@@ -154,41 +221,65 @@ async function initialize() {
   }
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const text = field.value.trim();
-  if (!text || waiting || !currentState || send.disabled) return;
+async function turn(endpoint, payload, label) {
+  if (waiting || !currentState) return;
   waiting = true;
   send.disabled = true;
+  approve.disabled = true;
   field.readOnly = true;
   renderMap(currentState, {busy: true});
   error.hidden = true;
+  const progress = byId("progress");
+  progress.textContent = currentState.stage === "meeting" ? "Generando los insumos…" : "Procesando…";
+  progress.hidden = false;
   try {
-    const response = await fetch("/rehearsal/chat", {
+    const response = await fetch(`/rehearsal/${endpoint}`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({text}),
+      body: JSON.stringify(payload),
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}));
       throw new Error(detail.detail || "No se pudo procesar el mensaje.");
     }
     const state = await response.json();
-    const isCode = currentState.stage === "verify" && text.toLowerCase() !== "reenviar";
-    append("Tú", isCode ? "••••••" : text);
+    append("Tú", label);
     append(agentName(state), state.reply);
     field.value = "";
     showStatus(state, true);
   } catch (failure) {
     error.textContent = failure.message;
     error.hidden = false;
-    send.disabled = false;
+    send.disabled = form.hidden;
     renderMap(currentState);
   } finally {
     waiting = false;
+    approve.disabled = false;
+    progress.hidden = true;
     field.readOnly = false;
-    field.focus();
+    if (!form.hidden) field.focus();
   }
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = field.value.trim();
+  if (!text || send.disabled) return;
+  const isCode = currentState.stage === "verify" && text.toLowerCase() !== "reenviar";
+  turn("chat", {text}, isCode ? "••••••" : text);
+});
+
+approve.addEventListener("click", () => turn("chat", {text: "sí"}, approve.textContent));
+
+byId("votes").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-member]");
+  if (!button) return;
+  turn("vote", {member: button.dataset.member, approve: button.dataset.vote === "yes"}, button.getAttribute("aria-label"));
+});
+
+assignment.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (architect.value) turn("chat", {text: architect.value}, architect.selectedOptions[0].textContent);
 });
 
 initialize();

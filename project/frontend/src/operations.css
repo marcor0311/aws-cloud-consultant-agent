@@ -129,6 +129,17 @@ button:disabled { cursor: default; }
 #rehearsal-send:disabled { background: #e7edf5; color: #435973; border-color: var(--border); }
 #rehearsal-send span { margin-left: .35rem; }
 #rehearsal-error { color: #9a2329; font-size: .875rem; margin-right: auto; }
+.demo-code { margin: .35rem 0 .7rem; }
+.demo-code code { padding: .2rem .4rem; background: var(--accent-bg); border-radius: 5px; font-size: 1rem; }
+#rehearsal-approve, #rehearsal-assignment button { border: 1px solid var(--accent); background: #fff; border-radius: 7px; padding: .45rem .8rem; font-weight: 650; }
+#rehearsal-progress { color: var(--accent); }
+.vote-list { list-style: none; padding: 0; display: grid; gap: .45rem; }
+.vote-list li { display: grid; grid-template-columns: minmax(7rem, 1fr) auto auto; gap: .45rem; align-items: center; }
+.vote-list button, .vote-status { padding: .35rem .75rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.vote-status { grid-column: 2 / -1; text-align: center; }
+#rehearsal-assignment { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+#rehearsal-architect { font: inherit; max-width: 100%; padding: .35rem; border: 1px solid var(--line); border-radius: 6px; }
+#rehearsal-issue { white-space: pre-wrap; overflow-wrap: anywhere; }
 .records { list-style: none; padding: 0; margin: .75rem 0 0; }
 .records li { padding: .55rem 0; display: grid; gap: .13rem; overflow-wrap: anywhere; }
 .records li + li { border-top: 1px solid var(--border); }
