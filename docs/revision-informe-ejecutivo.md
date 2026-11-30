@@ -46,6 +46,26 @@ responsable registrado en `workflow_projects`, no un nombre nuevo para esta sesi
 El runtime es local y de un único operador; esto no añade autenticación empresarial.
 El MCP no compone proveedores de Google, Slack o IA ni inicia workers.
 
+### Consumo de generación durante la presentación
+
+La preparación ejecutiva en vivo usa la sesión existente de Sign in with ChatGPT
+y el modelo `gpt-6.2-sol` con esfuerzo `low`. Debe estar disponible en el
+catálogo de esa cuenta. La inferencia se activa explícitamente con
+`WORKFLOW_INFERENCE_ENABLED=1` para el worker.
+
+Por defecto, `WORKFLOW_PREPARATION_MAX_OUTPUT_TOKENS=6000` limita cada respuesta
+e incluye el razonamiento. `WORKFLOW_PREPARATION_MAX_ATTEMPTS=3` reserva hasta
+tres intentos por expediente, incluidas correcciones e intentos interrumpidos.
+El presupuesto cubre hasta 18 000 tokens de salida al valor predeterminado.
+Los tokens de entrada y la cuota de la suscripción se rigen por el plan.
+Si se agota el presupuesto del expediente, el worker bloquea la tarea.
+
+La generación activa requiere PostgreSQL para el workflow y sus checkpoints.
+El informe del Agente 6 captura la evidencia en `preparation_inference` desde
+`WORKFLOW_DATABASE_URL`, con revisión, estado, modelo y uso cuando lo informa
+el proveedor. Una respuesta validada queda disponible para recuperar la misma
+generación si el worker se interrumpe antes de guardar el checkpoint.
+
 ### Transporte para el cliente del Engagement Manager
 
 STDIO se conserva para clientes locales. Para ChatGPT web se recomienda el

@@ -83,7 +83,7 @@ function showPackage(draft) {
   byId("review").hidden = !draft;
   if (!draft) return;
   const list = element("ul");
-  for (const need of draft.needs) list.append(element("li", need.text));
+  for (const need of draft.needs) list.append(element("li", typeof need === "string" ? need : need.text));
   byId("package").replaceChildren(element("p", draft.summary), list);
   const slides = element("details");
   slides.append(element("summary", "Vista previa de la presentación"));
@@ -102,6 +102,11 @@ function showPackage(draft) {
 function agentName(state) {
   return ["board", "direction"].includes(state.stage) || state.outcome
     ? "Agente 2 · Apertura" : "Agente 1 · Engagement";
+}
+
+function activityLabel(state) {
+  return state.schedule_model && ["slot", "confirm_slot"].includes(state.stage)
+    ? `Ollama · ${state.schedule_model}` : agentName(state);
 }
 
 function showBoard(state) {
@@ -136,7 +141,25 @@ function showStatus(state, animate = false) {
   byId("case").textContent = state.case_id ? `Expediente ${state.case_id.slice(0, 8)}` : "";
   byId("case").title = state.case_id || "";
   byId("speaker").textContent = agentName(state);
-  byId("client").hidden = !["identify", "confirm_client"].includes(state.stage);
+  const live = state.mode === "live";
+  byId("client").hidden = live || !["identify", "confirm_client"].includes(state.stage);
+  byId("mail-panel").hidden = live;
+  byId("activity").hidden = !live;
+  if (live) byId("activity-agent").textContent = activityLabel(state);
+  byId("live-panel").hidden = !live;
+  if (live) {
+    byId("live-status").textContent = state.reply;
+    const meet = byId("meet");
+    meet.hidden = !state.meet_url?.startsWith("https://meet.google.com/");
+    if (!meet.hidden) meet.href = state.meet_url;
+    byId("documents").replaceChildren(...state.documents.map(({name}) => {
+      const row = element("li");
+      const link = element("a", name);
+      link.href = `/rehearsal/documents/${encodeURIComponent(name)}`;
+      row.append(link);
+      return row;
+    }));
+  }
   byId("client-code").textContent = state.demo_client_code;
   renderRecords(byId("mail"), state.mail.map((mail) => {
     const code = mail.subject === "Código de verificación";
@@ -192,16 +215,16 @@ function showStatus(state, animate = false) {
   }
   field.placeholder = {
     identify: "Escribe el código de cliente",
-    verify: "Código de la bandeja",
+    verify: live ? "Código recibido por correo" : "Código de la bandeja",
     slot: "Ej. el lunes a las 10:30",
     meeting: "Una necesidad del negocio por línea",
     review: "Para modificarlo, escribe el resumen revisado",
     script: "Para modificarlo, escribe el guion revisado",
   }[state.stage] || "Escribe tu respuesta";
-  form.hidden = ["board", "completed"].includes(state.stage) || !assignment.hidden;
+  form.hidden = ["board", "completed"].includes(state.stage) || (live && state.stage === "meeting") || !assignment.hidden;
   field.disabled = form.hidden;
   send.disabled = field.disabled;
-  const approvalLabel = APPROVAL_LABELS[state.stage] || (plan && APPROVAL_LABELS.confirm_creation);
+  const approvalLabel = (live && state.stage === "review" ? "Aprobar insumos" : APPROVAL_LABELS[state.stage]) || (plan && APPROVAL_LABELS.confirm_creation);
   approve.hidden = !approvalLabel;
   approve.textContent = approvalLabel || "";
 }
@@ -212,12 +235,65 @@ async function initialize() {
     if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return;
     const state = await response.json();
     document.getElementById("offline").hidden = true;
-    document.getElementById("mode").textContent = "Ensayo local";
     panel.hidden = false;
     append(agentName(state), state.reply);
     showStatus(state);
+    if (state.mode === "live") setInterval(refreshLive, 2500);
   } catch {
     document.getElementById("offline").textContent = "No se pudo conectar con el ensayo. Comprueba el servidor local y recarga.";
+  }
+}
+
+async function refreshLive() {
+  if (waiting || !currentState?.case_id) return;
+  try {
+    const response = await fetch("/rehearsal/state", {cache: "no-store"});
+    if (!response.ok || waiting) return;
+    const state = await response.json();
+    if (!waiting && JSON.stringify(state) !== JSON.stringify(currentState)) showStatus(state, true);
+  } catch {
+    byId("live-status").textContent = "Conexión interrumpida. Volviendo a consultar el expediente…";
+  }
+}
+
+function showActivity({title, status, detail}) {
+  byId("activity-empty").hidden = true;
+  const list = byId("events");
+  const latest = list.lastElementChild;
+  const row = latest?.dataset.title === title && latest.dataset.status === "running"
+    ? latest : element("li");
+  row.dataset.title = title;
+  row.dataset.status = status;
+  const heading = element("div", "", "activity-heading");
+  heading.append(
+    element("strong", title),
+    element("span", {running: "En curso", done: "Completado", failed: "Error"}[status]),
+  );
+  row.replaceChildren(heading, element("small", detail));
+  if (row !== latest) list.append(row);
+}
+
+async function readTurn(response) {
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        const event = JSON.parse(line);
+        if (event.type === "activity") showActivity(event);
+        if (event.type === "result") return event.state;
+        if (event.type === "error") throw new Error(event.detail);
+      }
+    }
+    throw new Error("La conexión se cerró antes de recibir el resultado.");
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 }
 
@@ -229,26 +305,34 @@ async function turn(endpoint, payload, label) {
   field.readOnly = true;
   renderMap(currentState, {busy: true});
   error.hidden = true;
+  const stream = currentState.mode === "live" && endpoint === "chat";
+  if (stream) {
+    byId("events").replaceChildren();
+    byId("activity-empty").hidden = true;
+  }
   const progress = byId("progress");
   progress.textContent = currentState.stage === "meeting" ? "Generando los insumos…" : "Procesando…";
-  progress.hidden = false;
+  progress.hidden = stream;
   try {
     const response = await fetch(`/rehearsal/${endpoint}`, {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(payload),
+      headers: {"Content-Type": "application/json", ...(stream ? {Accept: "application/x-ndjson"} : {})},
+      body: JSON.stringify(currentState.mode === "live" && currentState.stage === "review"
+        ? {...payload, revision: currentState.revision} : payload),
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}));
       throw new Error(detail.detail || "No se pudo procesar el mensaje.");
     }
-    const state = await response.json();
-    append("Tú", label);
+    const state = await readTurn(response);
+    append("Tú", currentState.mode === "live" && currentState.stage === "verify" && label.toLowerCase() !== "reenviar" ? "Código ingresado" : label);
     append(agentName(state), state.reply);
     field.value = "";
     showStatus(state, true);
   } catch (failure) {
-    error.textContent = failure.message;
+    error.textContent = failure.message === "Error executing tool consultar_horarios"
+      ? "La consulta de Google Calendar falló. Inténtalo de nuevo."
+      : failure.message;
     error.hidden = false;
     send.disabled = form.hidden;
     renderMap(currentState);

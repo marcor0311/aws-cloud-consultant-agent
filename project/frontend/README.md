@@ -2,7 +2,34 @@
 
 ## Operación de agentes
 
-Desde la raíz, ejecuta `make dashboard-e2e` y abre
+### Presentación en vivo
+
+Inicia `make backend` y `make workflow` en terminales separadas, con el
+PostgreSQL y las credenciales privadas del proyecto. Para la generación
+autorizada durante la presentación, inicia el worker con
+`WORKFLOW_INFERENCE_ENABLED=1 make workflow`. Asegúrate de tener la sesión de
+ChatGPT autorizada y el capturador de transcripción de Meet preparado.
+
+Ejecuta `make dashboard-e2e` y abre
+[Operación de agentes](http://127.0.0.1:8765/operacion-agentes/). Si el puerto está ocupado, usa
+`make dashboard-e2e DASHBOARD_PORT=8766` y abre el dashboard en el 8766. Indica el código de un cliente ya registrado, confirma el
+código recibido por Gmail y describe el horario en el chat. Ollama local
+interpreta el día y la hora con el modelo de `DASHBOARD_OLLAMA_MODEL`
+(`qwen3:1.7b-q4_K_M` por defecto). El MCP comprueba ese horario en Google
+Calendar y el usuario confirma la cita. Inicia Ollama en localhost:11434 y
+ten preparado el modelo local antes del recorrido. El dashboard
+muestra el enlace a la reunión real de Google Meet. Al finalizar la reunión,
+la transcripción capturada alimenta el worker. En el panel del expediente
+puedes descargar los documentos y aprobar la revisión vigente.
+
+Usa `make dashboard-e2e CASE=<id>` para retomar un expediente registrado. El
+dashboard muestra los traspasos guardados en PostgreSQL. Continúa la apertura,
+la junta de Slack, GitHub y las etapas siguientes con las herramientas
+operativas de sus agentes.
+
+### Ensayo sin proveedores externos
+
+Desde la raíz, ejecuta `make dashboard-offline` y abre
 [el dashboard 2D](http://127.0.0.1:8765/operacion-agentes/). Usa los entornos
 de `make setup-backend` y `make setup-agent`. Si el servidor estático de la
 oficina ya usa el puerto 8765, ciérralo antes de iniciar el ensayo.

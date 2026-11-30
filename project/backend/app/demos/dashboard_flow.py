@@ -77,6 +77,8 @@ class ChatState(TypedDict, total=False):
     stage: str
     client_code: str
     slot: str
+    meet_url: str
+    proposed_day: str | None
     started: float
     case_id: str
     opening_session: str
@@ -92,6 +94,19 @@ class ChatInput(TypedDict, total=False):
     vote: tuple[str, bool]
 
 
+def connect_calendar(portal, sessions, calendar_env):
+    agent = PROJECT_DIR / "agents/1. calendar assistant"
+    calendar = StdioServerParameters(
+        command=str(agent / ".venv/bin/python"),
+        args=["-m", "src.tools.calendar_mcp"],
+        cwd=agent,
+        env=calendar_env,
+    )
+    return sessions.enter_context(
+        portal.wrap_async_context_manager(Client(calendar, mode="legacy"))
+    )
+
+
 class DashboardFlow:
     def __init__(
         self, runtime, registry, mailbox, saver, portal, sessions, calendar_env
@@ -101,16 +116,7 @@ class DashboardFlow:
         self.directory = runtime.settings.mock_dir
         self.documents = OpeningDocuments(self.directory, TEMPLATE, self.store)
         self.portal = portal
-        agent = PROJECT_DIR / "agents/1. calendar assistant"
-        calendar = StdioServerParameters(
-            command=str(agent / ".venv/bin/python"),
-            args=["-m", "src.tools.calendar_mcp"],
-            cwd=agent,
-            env=calendar_env,
-        )
-        self.calendar = sessions.enter_context(
-            portal.wrap_async_context_manager(Client(calendar, mode="legacy"))
-        )
+        self.calendar = connect_calendar(portal, sessions, calendar_env)
         self.preparation = sessions.enter_context(
             portal.wrap_async_context_manager(
                 Client(preparation_server(runtime.service, runtime), mode="legacy")
@@ -151,7 +157,6 @@ class DashboardFlow:
         )
         self.config = {"configurable": {"thread_id": "dashboard-chat"}}
 
-        graph = StateGraph(ChatState, context_schema=ChatInput)
         steps = {
             "identify": self.identify,
             "confirm_client": self.confirm_client,
@@ -165,6 +170,10 @@ class DashboardFlow:
             "direction": self.direction,
             "completed": self.completed,
         }
+        self.compile(saver, steps)
+
+    def compile(self, saver, steps):
+        graph = StateGraph(ChatState, context_schema=ChatInput)
         for name, step in steps.items():
             graph.add_node(name, step)
             graph.add_edge(name, END)
@@ -317,7 +326,7 @@ class DashboardFlow:
             "reply": "Correo verificado. ¿Qué día y hora te sirven?",
         }
 
-    def _offer(self, text):
+    def _offer(self, text, known_day=None):
         match = re.search(
             r"(?P<day>\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{4})?|"
             r"\d{1,2} de [a-záéíóú]+(?: de \d{4})?|(?:pasado )?mañana|hoy|"
@@ -330,11 +339,14 @@ class DashboardFlow:
             return {
                 "reply": "Escribe el día y la hora, por ejemplo «el lunes a las 10:30»."
             }
+        return self.consult_slot(match["day"], match["time"].strip().rstrip("?!.,"))
+
+    def consult_slot(self, day, time):
         result = self.call(
             self.calendar,
             "consultar_horarios",
-            fecha_solicitada=match["day"],
-            hora_solicitada=match["time"].strip().rstrip("?!.,"),
+            fecha_solicitada=day,
+            hora_solicitada=time,
         )
         slot = result.get("horario_solicitado", {}).get("inicio")
         return {
@@ -350,7 +362,7 @@ class DashboardFlow:
         }
 
     def slot(self, state: ChatState, runtime: Runtime[ChatInput]):
-        return self._offer(runtime.context["text"])
+        return self._offer(runtime.context["text"], state.get("proposed_day"))
 
     def confirm_slot(self, state: ChatState, runtime: Runtime[ChatInput]):
         text = runtime.context["text"]

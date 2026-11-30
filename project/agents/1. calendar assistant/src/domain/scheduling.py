@@ -247,6 +247,7 @@ def _parse_requested_time(value: str) -> time:
     )
     phrase = alpha2digit(phrase, "es", threshold=0)
     normalized = phrase.casefold().replace(".", "")
+    normalized = re.sub(r"(?<=\d)(?=[ap]\s*m\b)", " ", normalized)
     is_pm = bool(re.search(r"\b(p\s*m|de la tarde|de la noche)\b", normalized))
     is_am = bool(re.search(r"\b(a\s*m|de la mañana)\b", normalized))
     normalized = re.sub(

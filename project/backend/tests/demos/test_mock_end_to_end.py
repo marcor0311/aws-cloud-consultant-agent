@@ -110,7 +110,9 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
             ),
         )
         page.goto(url)
-        expect(page.get_by_role("heading", name="Operación de agentes")).to_be_visible()
+        expect(
+            page.get_by_role("heading", name="Mapa de colaboración", level=1)
+        ).to_be_visible()
         stages = page.get_by_role("group", name="Etapas del proceso").get_by_role(
             "button"
         )
@@ -149,6 +151,8 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
         code = mail.inner_text().split()[-1]
         assert code.isdigit() and len(code) == 6
         turn(code, "Correo verificado")
+        turn("El lunes a las 10:15", "Solo se permiten horas en punto o y media")
+        turn("lunes a las 2pm", "Disponible el 2026-11-09 a las 14:00")
         turn(
             "Quiero una reunión el lunes a las 10:30",
             "Disponible el 2026-11-09 a las 10:30",

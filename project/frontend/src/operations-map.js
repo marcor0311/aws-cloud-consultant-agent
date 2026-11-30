@@ -237,8 +237,13 @@ function paintRoute(route, transferred, animate) {
 export function renderMap(state, {animate = false, busy = false} = {}) {
   const previous = current;
   current = state.receipt ? 2 : ["board", "direction"].includes(state.stage) || state.outcome ? 1 : 0;
+  if (state.mode === "live") current = Math.max(0, Math.min(5, state.process_stage - 1));
   const stopped = state.outcome === "rejected" || state.outcome === "cancelled";
-  const question = stopped || busy ? null : QUESTIONS[state.stage];
+  let question = stopped || busy ? null : QUESTIONS[state.stage];
+  if (state.mode === "live" && !busy) {
+    if (state.stage === "verify") question = ["Cliente", "Ingresa el código recibido por Gmail."];
+    if (state.stage === "meeting") question = null;
+  }
   const handoffs = new Set(state.handoffs.map((handoff) => `${handoff.from_phase}:${handoff.to_phase}`));
 
   nodes.forEach(({node, person, link, state: label}, index) => {

@@ -12,15 +12,10 @@
 </head>
 <body>
   <main class="frame">
-    <header class="page-header">
-      <h1>Operación de agentes</h1>
-      <span id="mode" class="mode">Mapa del proceso</span>
-      <span class="case-state" id="rehearsal-case" role="status"></span>
-    </header>
-
+    <span class="case-state" id="rehearsal-case" role="status"></span>
     <section class="surface workflow" aria-labelledby="workflow-title">
       <div class="section-heading map-heading">
-        <h2 id="workflow-title">Mapa de colaboración</h2>
+        <h1 id="workflow-title">Mapa de colaboración</h1>
         <div class="legend" aria-label="Estados del mapa">
           <span><i class="legend-active"></i>Agente activo</span>
           <span><i class="legend-wait"></i>Espera a una persona</span>
@@ -82,9 +77,21 @@
       </section>
 
       <aside class="side-panel" aria-label="Información del expediente">
-        <section class="surface info" aria-labelledby="mail-title">
+        <section id="rehearsal-activity" class="surface info agent-activity" aria-labelledby="activity-title" hidden>
+          <div class="section-heading"><h2 id="activity-title">Actividad en vivo</h2></div>
+          <p id="rehearsal-activity-agent" class="muted"></p>
+          <p id="rehearsal-activity-empty" class="muted">A la espera del primer evento.</p>
+          <ol id="rehearsal-events" role="log" aria-label="Pasos de la operación" aria-live="polite"></ol>
+        </section>
+        <section id="rehearsal-mail-panel" class="surface info" aria-labelledby="mail-title">
           <div class="section-heading"><h2 id="mail-title">Bandeja de prueba</h2></div>
           <ul id="rehearsal-mail" class="records"></ul>
+        </section>
+        <section id="rehearsal-live-panel" class="surface info" aria-labelledby="live-title" hidden>
+          <div class="section-heading"><h2 id="live-title">Expediente en vivo</h2></div>
+          <p id="rehearsal-live-status" role="status"></p>
+          <a id="rehearsal-meet" target="_blank" rel="noopener" hidden>Abrir Google Meet</a>
+          <ul id="rehearsal-documents" class="records"></ul>
         </section>
         <section class="surface info" aria-labelledby="handoff-title">
           <div class="section-heading"><h2 id="handoff-title">Traspasos</h2></div>
