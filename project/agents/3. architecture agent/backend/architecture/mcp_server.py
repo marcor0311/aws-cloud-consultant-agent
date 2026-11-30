@@ -12,12 +12,12 @@ from app.architecture.catalog import BaselineCatalog
 from app.architecture.graph import build_graph
 from app.architecture.models import ArchitecturePackage
 from app.architecture.service import ArchitectureService
+from app.core.config import BACKEND_DIR
 from app.integrations.langgraph import LangGraphExecution
 from app.persistence.checkpoints import open_checkpointer
 from app.persistence.workflow import WorkflowStore
 
-BACKEND = Path(__file__).resolve().parents[2]
-WORKSPACE = Path(__file__).resolve().parents[5]
+WORKSPACE = BACKEND_DIR.parents[2]
 BASELINES = WORKSPACE / "aws-cloud-consultant-baseline-modules"
 
 
@@ -29,7 +29,9 @@ def create_service(
     baseline_root: Path = BASELINES,
 ):
     data = Path(
-        os.environ.get("ARCHITECTURE_DATA_DIR", BACKEND / "data" / "architecture-mcp")
+        os.environ.get(
+            "ARCHITECTURE_DATA_DIR", BACKEND_DIR / "data" / "architecture-mcp"
+        )
     ).resolve()
     data.mkdir(parents=True, exist_ok=True)
     resources = ExitStack()

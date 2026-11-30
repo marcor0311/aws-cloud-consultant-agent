@@ -13,9 +13,9 @@ Existe un avance determinista en el nodo `executive_report_agent` de
 [delivery/workflow.py](../../backend/app/delivery/workflow.py), con renderizado en
 [delivery_pdf.py](../../backend/app/integrations/delivery_pdf.py). Genera un PDF
 borrador desde la entrega de ingeniería y datos simulados, con métricas y
-respaldos persistidos. Su código permanece en el backend.
+respaldos persistidos.
 
-El MCP de `app.delivery.mcp` también genera un informe por expediente sin ejecutar
+El MCP de [`app.delivery.mcp`](backend/delivery/mcp.py) también genera un informe por expediente sin ejecutar
 ingeniería, con entrada técnica opcional. `intake_id` selecciona una recepción de
 #21, con corridas, comprobaciones, versiones y archivos verificados por hash. El
 PDF muestra retrabajo explícito y resultados parciales/fallidos sin aprobarlos.

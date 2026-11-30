@@ -8,17 +8,16 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from app.core.config import BACKEND_DIR
 from app.finops.service import FinOpsService
 from app.persistence.workflow import WorkflowStore
 
-BACKEND = Path(__file__).resolve().parents[2]
-
 
 def create_service(*, database_url: str | None = None):
-    data = Path(os.environ.get("FINOPS_DATA_DIR", BACKEND / "data" / "finops-mcp"))
+    data = Path(os.environ.get("FINOPS_DATA_DIR", BACKEND_DIR / "data" / "finops-mcp"))
     data = data.resolve()
     data.mkdir(parents=True, exist_ok=True)
-    shared_default = BACKEND / "data" / "architecture-mcp" / "workflow.sqlite3"
+    shared_default = BACKEND_DIR / "data" / "architecture-mcp" / "workflow.sqlite3"
     database = database_url or os.environ.get(
         "FINOPS_DATABASE_URL",
         os.environ.get("ARCHITECTURE_DATABASE_URL", f"sqlite:///{shared_default}"),

@@ -43,7 +43,7 @@ El informe #22 conserva esa procedencia y los archivos en su instantánea.
 
 ## Entrada manual versionada
 
-`EngineeringIntake` está en `app/delivery/engineering_models.py`. La entrada puede
+`EngineeringIntake` está en [engineering_models.py](../project/agents/5.%20terraform%20agent/backend/delivery/engineering_models.py). La entrada puede
 prepararse manualmente; los agentes #19/#20 no necesitan estar automatizados.
 Las decisiones y la entrega previas sí deben estar registradas en el workflow.
 El contrato manual `1.0` conserva sus hashes y validaciones anteriores. No se debe

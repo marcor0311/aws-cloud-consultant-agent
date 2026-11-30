@@ -1,7 +1,7 @@
 # Meeting Assistant
 
 Agent 2 opens approved consulting projects. Its entry point is `src/agent.py`;
-its domain, application service and LangGraph live in `backend/app/project_opening/`.
+its domain, application service and LangGraph live in `backend/project_opening/` in this folder.
 Do not import this numbered folder as a Python package or duplicate backend rules.
 
 Use the existing workflow PostgreSQL database and PostgreSQL checkpointer. Queue
