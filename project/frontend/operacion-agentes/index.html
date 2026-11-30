@@ -10,10 +10,35 @@
 </head>
 <body>
   <main class="frame">
-    <span class="case-state" id="rehearsal-case" role="status"></span>
+    <div class="account-bar" id="chatgpt-account" hidden>
+      <button type="button" id="chatgpt-login" class="chatgpt-login" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-5"/></svg>
+        Conectar ChatGPT
+      </button>
+      <div id="chatgpt-connected" class="chatgpt-connected" hidden>
+        <span class="chatgpt-dot" aria-hidden="true"></span>
+        <span>ChatGPT · <strong id="chatgpt-email"></strong></span>
+        <button type="button" id="chatgpt-logout" class="link-button">Cerrar sesión</button>
+      </div>
+    </div>
     <section class="surface workflow" aria-labelledby="workflow-title">
       <div class="section-heading map-heading">
         <h1 id="workflow-title">Mapa de colaboración</h1>
+        <span class="case-state" id="rehearsal-case" role="status"></span>
+        <div class="project-switcher" id="project-switcher" hidden>
+          <button type="button" id="project-toggle" class="project-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="project-menu">
+            <span class="project-text"><strong id="project-name"></strong><small id="project-company"></small></span>
+          </button>
+          <div id="project-menu" class="project-menu" hidden>
+            <form id="project-edit" class="project-form">
+              <label>Proyecto <input id="project-edit-name" maxlength="80" placeholder="Nombre del proyecto"></label>
+              <label>Empresa <input id="project-edit-company" maxlength="80" placeholder="Empresa del grupo"></label>
+              <button type="submit">Guardar</button>
+            </form>
+            <ul id="project-list" class="project-list" aria-label="Proyectos"></ul>
+            <button type="button" id="project-new" class="project-new">+ Nueva conversación</button>
+          </div>
+        </div>
       </div>
       <svg id="map" viewBox="0 0 1200 333" role="group" aria-label="Etapas del proceso"></svg>
       <div id="human-task" class="human-task" hidden>
@@ -40,7 +65,13 @@
     <section id="rehearsal" class="workspace" aria-label="Ensayo de consultoría" hidden>
       <section class="surface chat-panel" aria-labelledby="rehearsal-title">
         <div class="section-heading">
-          <h2 id="rehearsal-title">Chat del expediente</h2>
+          <div class="contact">
+            <span class="avatar" id="rehearsal-avatar" aria-hidden="true">A1</span>
+            <div>
+              <h2 id="rehearsal-title">Agente 1: Engagement</h2>
+              <small class="muted">Chat del expediente</small>
+            </div>
+          </div>
           <ol id="rehearsal-steps" class="steps" aria-label="Pasos del agente"></ol>
           <span class="muted" id="rehearsal-speaker"></span>
         </div>
@@ -51,6 +82,23 @@
           <p id="rehearsal-vote-count" role="status"></p>
           <ul id="rehearsal-votes" class="vote-list"></ul>
         </section>
+        <section id="rehearsal-queue" class="opening-step" aria-labelledby="queue-title" hidden>
+          <h3 id="queue-title">¿En qué posición de la cola entra el proyecto?</h3>
+          <ol id="rehearsal-queue-list" class="queue-list"></ol>
+        </section>
+        <section id="rehearsal-architects" class="opening-step" aria-labelledby="architects-title" hidden>
+          <h3 id="architects-title">Arquitecto asignado</h3>
+          <p id="rehearsal-architect-error" class="opening-error" role="alert" hidden></p>
+          <ul id="rehearsal-architect-cards" class="architect-cards"></ul>
+        </section>
+        <section id="rehearsal-opening-result" class="opening-result" role="status" hidden>
+          <strong id="rehearsal-opening-result-title"></strong>
+          <p id="rehearsal-opening-result-detail"></p>
+        </section>
+        <section id="rehearsal-arch-decision" class="confirmation" aria-labelledby="arch-decision-title" hidden>
+          <h3 id="arch-decision-title">¿Apruebas el diseño de arquitectura?</h3>
+          <ul id="rehearsal-arch-vote" class="board-members"></ul>
+        </section>
         <form id="rehearsal-assignment" class="confirmation" hidden>
           <label for="rehearsal-architect">Arquitecto disponible</label>
           <select id="rehearsal-architect" required></select>
@@ -59,6 +107,10 @@
         <section id="rehearsal-confirmation" class="confirmation" aria-labelledby="confirmation-title" hidden>
           <h3 id="confirmation-title">Apertura por confirmar</h3>
           <dl id="rehearsal-plan"></dl>
+          <div id="rehearsal-opening-actions" class="opening-actions" hidden>
+            <button type="button" id="rehearsal-opening-back" class="ghost-button">Cambiar arquitecto</button>
+            <button type="button" id="rehearsal-opening-confirm">Confirmar apertura</button>
+          </div>
         </section>
         <form id="rehearsal-form">
           <label for="rehearsal-message" class="visually-hidden">Mensaje</label>
@@ -73,11 +125,53 @@
       <aside class="surface side-panel" aria-label="Información del expediente">
         <section id="rehearsal-live-panel" class="info" aria-labelledby="live-title" hidden>
           <h2 id="live-title">Estado del expediente</h2>
+          <div id="rehearsal-prep" class="prep" role="status" hidden>
+            <span class="prep-icon" aria-hidden="true"></span>
+            <div><strong id="rehearsal-prep-title"></strong><p id="rehearsal-prep-detail"></p>
+              <button type="button" id="rehearsal-prep-action" class="prep-action" hidden></button></div>
+          </div>
+          <div id="rehearsal-insumos" class="insumos" hidden>
+            <div class="insumos-head">
+              <h3>Insumos</h3>
+              <a id="rehearsal-insumos-zip" class="insumos-zip" href="/rehearsal/documents.zip" download hidden title="Descargar todos (.zip)" aria-label="Descargar todos los insumos (.zip)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>
+                Descargar
+              </a>
+            </div>
+            <ul id="rehearsal-insumos-list" class="insumos-list"></ul>
+          </div>
+          <div id="rehearsal-arch-files" class="insumos" hidden>
+            <div class="insumos-head"><h3>Entregables de arquitectura</h3></div>
+            <ul id="rehearsal-arch-list" class="insumos-list"></ul>
+          </div>
           <p id="rehearsal-live-status" role="status"></p>
-          <a id="rehearsal-meet" class="meet-link" target="_blank" rel="noopener" hidden>Abrir Google Meet ↗</a>
+          <div id="rehearsal-meeting-actions" class="meeting-actions" hidden>
+            <a id="rehearsal-meet" class="meet-link" target="_blank" rel="noopener" hidden>Abrir Google Meet ↗</a>
+            <button id="rehearsal-simulate-open" type="button" class="ghost-button">Simular reunión</button>
+          </div>
+          <form id="rehearsal-simulate" class="simulate" hidden>
+            <div class="simulate-label">
+              <label for="rehearsal-transcript">Transcripción simulada</label>
+              <button type="button" id="rehearsal-copy-prompt" class="copy-icon" title="Copiar instrucción para generar la transcripción con IA" aria-label="Copiar instrucción para generar la transcripción con IA">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>
+              </button>
+              <span id="rehearsal-copy-status" class="muted" role="status"></span>
+            </div>
+            <textarea id="rehearsal-transcript" rows="8" maxlength="100000" required
+              placeholder="Pega aquí la transcripción de la reunión."></textarea>
+            <div class="simulate-actions">
+              <button type="button" id="rehearsal-simulate-cancel" class="ghost-button">Cancelar</button>
+              <button type="submit" id="rehearsal-simulate-send">Enviar transcripción</button>
+            </div>
+          </form>
           <ul id="rehearsal-documents" class="records"></ul>
         </section>
-        <section id="rehearsal-activity" class="info agent-activity" aria-labelledby="activity-title" hidden>
+        <section id="rehearsal-files" class="info retired" aria-labelledby="files-title" hidden>
+          <h2 id="files-title">Documentos generados</h2>
+          <ul id="rehearsal-file-list" class="attachment-list side-files"></ul>
+          <a id="rehearsal-zip" class="attachment-zip" href="/rehearsal/documents.zip" download>Descargar paquete (.zip)</a>
+        </section>
+        <section id="rehearsal-activity" class="info agent-activity retired" aria-labelledby="activity-title" hidden>
           <h2 id="activity-title">Actividad <span id="rehearsal-activity-agent" class="muted"></span></h2>
           <p id="rehearsal-activity-empty" class="muted">A la espera del primer evento.</p>
           <ol id="rehearsal-events" role="log" aria-label="Pasos de la operación" aria-live="polite"></ol>
@@ -86,7 +180,7 @@
           <h2 id="mail-title">Bandeja de prueba</h2>
           <ul id="rehearsal-mail" class="records"></ul>
         </section>
-        <section class="info" aria-labelledby="handoff-title">
+        <section class="info retired" aria-labelledby="handoff-title">
           <h2 id="handoff-title">Traspasos</h2>
           <ul id="rehearsal-handoffs" class="records"></ul>
           <details id="rehearsal-review" hidden>
@@ -105,5 +199,18 @@
       </aside>
     </section>
   </main>
+  <dialog id="preview" class="preview" aria-labelledby="preview-title">
+    <header>
+      <strong id="preview-title"></strong>
+      <a id="preview-download" class="link-button" download>Descargar</a>
+      <button type="button" id="preview-close" class="preview-close" aria-label="Cerrar vista previa">✕</button>
+    </header>
+    <iframe id="preview-frame" title="Vista previa del documento"></iframe>
+    <nav class="preview-navigation" aria-label="Navegación entre documentos">
+      <button type="button" id="preview-previous" class="ghost-button">Anterior</button>
+      <span id="preview-position" aria-live="polite" aria-atomic="true"></span>
+      <button type="button" id="preview-next" class="ghost-button">Siguiente</button>
+    </nav>
+  </dialog>
 </body>
 </html>

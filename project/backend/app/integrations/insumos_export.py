@@ -7,7 +7,6 @@ import os
 import re
 import tempfile
 from html import escape
-from math import ceil
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -17,6 +16,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     BaseDocTemplate,
     Frame,
@@ -43,7 +43,16 @@ MUTED = colors.HexColor("#526171")
 LINE = colors.HexColor("#d4dce5")
 WIDTH, HEIGHT = A4
 CONTENT_WIDTH = WIDTH - 104
-BRAND = "No Name"
+BRAND = os.getenv("CONSULTANCY_NAME", "Wayne Enterprises")
+LOGO = Path(__file__).with_name("insumos_assets") / "logo.png"
+
+
+def logo_tag():
+    """Inline logo so the presentation stays self-contained."""
+    if not LOGO.exists():
+        return ""
+    data = base64.b64encode(LOGO.read_bytes()).decode()
+    return f'<img src="data:image/png;base64,{data}" alt="{escape(BRAND, quote=True)}">'
 
 
 def editorial_text(text):
@@ -176,15 +185,15 @@ def document(path, transcript, label, story):
         canvas.saveState()
         canvas.setLineWidth(1.8)
         canvas.setStrokeColor(INK)
-        logo = canvas.beginPath()
-        logo.moveTo(53, HEIGHT - 36)
-        logo.lineTo(53, HEIGHT - 23)
-        logo.lineTo(64, HEIGHT - 36)
-        logo.lineTo(64, HEIGHT - 23)
-        canvas.drawPath(logo)
-        canvas.setFont("Lato-Bold", 12)
-        canvas.setFillColor(INK)
-        canvas.drawString(73, HEIGHT - 34, BRAND)
+        if LOGO.exists():
+            # The logo already carries the consultancy name.
+            canvas.drawImage(
+                str(LOGO), 52, HEIGHT - 41, width=43, height=24, mask="auto"
+            )
+        else:
+            canvas.setFont("Lato-Bold", 12)
+            canvas.setFillColor(INK)
+            canvas.drawString(52, HEIGHT - 34, BRAND)
         canvas.setFont("Lato-Regular", 7.6)
         canvas.setFillColor(MUTED)
         canvas.drawRightString(WIDTH - 52, HEIGHT - 32, label)
@@ -666,27 +675,192 @@ def render_brief(path, transcript, content):
     document(path, transcript, "Ficha del proyecto", story)
 
 
-def render_transcript(path, transcript, text):
-    """Keep the entire source text, using the corporate document chrome and font."""
-    s = styles()
-    story = [paragraph("TRANSCRIPCIÓN ÍNTEGRA", s["Kicker"])]
-    # Do not apply editorial substitutions to the source, even to headings.
-    paragraphs = [
-        Paragraph(escape(block).replace("\n", "<br/>"), s["Body"])
-        for block in re.split(r"\n\s*\n", text)
-        if block.strip()
-    ]
-    heights = [p.wrap(CONTENT_WIDTH, HEIGHT)[1] + p.getSpaceAfter() for p in paragraphs]
-    total = sum(heights) + 30
-    page_count = max(1, ceil(total / (HEIGHT - 128)))
-    target, used, page = total / page_count, 30, 1
-    for paragraph_, height in zip(paragraphs, heights):
-        if used + height > target and page < page_count:
-            story.append(PageBreak())
-            page, used = page + 1, 0
-        story.append(paragraph_)
-        used += height
-    document(path, transcript, "Transcripción", story)
+def executive_times(text):
+    """Display 24-hour clock times in Spanish without touching the source."""
+
+    def period(match):
+        hour, minute = int(match[1]), match[2]
+        suffix = "a. m." if hour < 12 else "p. m."
+        return f"{hour % 12 or 12}:{minute} {suffix}"
+
+    return re.sub(
+        r"(?<![\w:])([01]?[0-9]|2[0-3]):([0-5][0-9])(?![:\d]|\s*[ap]\.?\s*m\b)",
+        period,
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def render_one_page(path, transcript, label, context, rows, highlights=()):
+    """Draw one measured A4 page without dropping rows or creating a continuation."""
+    styles()  # Register the embedded Lato family.
+    doc = Canvas(str(path), pagesize=A4, invariant=1)
+    doc.setTitle(f"{label} | {transcript.project_name}")
+    doc.setAuthor(BRAND)
+    margin = 39
+    width = WIDTH - 2 * margin
+    top = HEIGHT - 96
+    if LOGO.exists():
+        doc.drawImage(str(LOGO), margin, HEIGHT - 78, width=112, height=62, mask="auto")
+    else:
+        doc.setFont("Lato-Bold", 16)
+        doc.drawString(margin, HEIGHT - 50, BRAND)
+    doc.setFillColor(BLUE)
+    doc.setFont("Lato-Bold", 10)
+    doc.drawRightString(WIDTH - margin, HEIGHT - 59, label.upper())
+
+    def text(value, size, leading, *, bold=False, color=INK):
+        style = ParagraphStyle(
+            "OnePage",
+            fontName="Lato-Bold" if bold else "Lato-Regular",
+            fontSize=size,
+            leading=leading,
+            textColor=color,
+        )
+        return paragraph(executive_times(value), style)
+
+    def draw(value, x, y, available):
+        _, height = value.wrap(available, HEIGHT)
+        value.drawOn(doc, x, y - height)
+        return y - height
+
+    doc.setStrokeColor(BLUE)
+    doc.setLineWidth(2)
+    doc.line(margin, top + 6, WIDTH - margin, top + 6)
+    y = draw(text(transcript.project_name, 31, 34, bold=True), margin, top - 11, width)
+    if context:
+        y = draw(text(context, 10.5, 14, color=MUTED), margin, y - 8, width)
+    if highlights:
+        y -= 22
+        cell_width = width / len(highlights)
+        bottoms = []
+        for index, item in enumerate(highlights):
+            x = margin + index * cell_width
+            # Older drafts sometimes put the number in text and the description in label.
+            label, value = item.label, item.text
+            if not re.search(r"\d", label) and re.search(r"\d", value):
+                label, value = value, label
+            figure, unit = figure_label(label)
+            bottom = draw(
+                text(figure, 23, 26, bold=True, color=BLUE), x, y, cell_width - 12
+            )
+            bottoms.append(
+                draw(
+                    text(f"{unit} · {value}" if unit else value, 9.5, 12, color=MUTED),
+                    x,
+                    bottom - 2,
+                    cell_width - 12,
+                )
+            )
+        y = min(bottoms) - 15
+    else:
+        y -= 19
+
+    compact = bool(highlights) or len(rows) > 6
+    body_sizes = (10.5, 10, 9.5, 9) if compact else (12, 11, 10.5, 10, 9.5, 9)
+    for size in body_sizes:
+        label_width = 104 if compact else 114
+        value_width = width - label_width - 10
+        padding = 4 if compact else 14
+        prepared = [
+            (
+                text(row.label, size, size * 1.24, bold=True),
+                text(row.text, size, size * 1.24),
+            )
+            for row in rows
+        ]
+        heights = [
+            max(left.wrap(label_width, HEIGHT)[1], right.wrap(value_width, HEIGHT)[1])
+            + padding * 2
+            for left, right in prepared
+        ]
+        if y - sum(heights) > 51:
+            break
+
+    else:
+        raise ValueError(f"{label} excede una página A4 con todas sus filas.")
+
+    for (left, right), height in zip(prepared, heights, strict=True):
+        doc.setStrokeColor(LINE)
+        doc.setLineWidth(0.6)
+        doc.line(margin, y, WIDTH - margin, y)
+        draw(left, margin, y - padding, label_width)
+        draw(right, margin + label_width + 10, y - padding, value_width)
+        y -= height
+
+    doc.setStrokeColor(LINE)
+    doc.line(margin, 40, WIDTH - margin, 40)
+    doc.setFillColor(MUTED)
+    doc.setFont("Lato-Regular", 8.5)
+    doc.drawString(
+        margin,
+        25,
+        ("Caso ficticio / " if transcript.is_mock else "")
+        + "Fuente: transcripción de la reunión",
+    )
+    doc.showPage()
+    doc.save()
+
+
+def figure_label(label):
+    """Keep units and explanatory words out of the large-number line."""
+    match = re.fullmatch(r"((?:[A-Z]{3} )?[<>≤≥~]?[\d.,]+(?: ?%)?)[ \t]+([^%\s].*)", label)
+    if match and not re.match(
+        r"(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\b", match[2], re.I
+    ):
+        return match[1], match[2]
+    return label, ""
+
+
+def editorial_slides(transcript, editorial):
+    """Executive slides use numbers, timelines and responsibility diagrams."""
+
+    def html(value):
+        return escape(executive_times(value), quote=True)
+
+    brand = logo_tag() or html(BRAND)
+    total = len(editorial.deck) + 1
+    slides = []
+    for index, slide in enumerate([None, *editorial.deck], 1):
+        if slide is None:
+            layout = "cover"
+            title = transcript.project_name
+            purpose = {
+                "information": "Para conocimiento y seguimiento de Junta Directiva",
+                "discussion": "Para discusión de Junta Directiva",
+                "decision": "Para decisión de Junta Directiva",
+            }[editorial.board_purpose]
+            body = f'<p class="cover-caption">{purpose}</p>'
+        else:
+            layout = slide.layout
+            title = slide.title
+            items = []
+            for block in slide.blocks:
+                figure, unit = (
+                    figure_label(block.label)
+                    if layout == "figures"
+                    else (block.label, "")
+                )
+                unit_markup = (
+                    f' <small class="figure-unit">{html(unit)}</small>' if unit else ""
+                )
+                items.append(
+                    f"<article><h3>{html(figure)}{unit_markup}</h3><p>{html(block.text)}</p></article>"
+                )
+            caption = (
+                f'<p class="editorial-caption">{html(slide.caption)}</p>'
+                if slide.caption
+                else ""
+            )
+            body = f'<div class="editorial-visual {layout}">{"".join(items)}</div>{caption}'
+        foot = "Caso ficticio" if transcript.is_mock else transcript.project_name
+        slides.append(f"""<section class="slide editorial {layout}-slide" aria-label="Diapositiva {index}">
+        <header><b class="brand">{brand}</b></header>
+        <div class="slide-content">
+        <h2 class="reveal" data-edit-id="s{index}-title">{html(title)}</h2>
+        {body}</div>
+        <footer><span>{html(foot)}</span><b>{index:02d} / {total:02d}</b></footer></section>""")
+    return slides
 
 
 def render_html(path, transcript, content):
@@ -696,9 +870,12 @@ def render_html(path, transcript, content):
     def lines(text):
         return e(text).replace("\n", "<br>")
 
-    slides = []
-    total = len(content.presentation)
-    for index, slide in enumerate(content.presentation, 1):
+    slides = (
+        editorial_slides(transcript, content.editorial) if content.editorial else []
+    )
+    legacy_slides = [] if content.editorial else content.presentation
+    total = len(legacy_slides)
+    for index, slide in enumerate(legacy_slides, 1):
         blocks = slide.blocks
         kind = slide.kind
         note = (
@@ -804,7 +981,7 @@ def render_html(path, transcript, content):
             )
             body = f'<div class="closing reveal"><div class="deliverable-stack">{deliverables}</div><div class="owners">{owners}</div></div><p class="closing-note reveal">{e(slide.note)}</p>'
         slides.append(f"""<section class="slide {"hero" if kind == "hero" else "type-" + kind}" aria-label="Diapositiva {index}" data-sources="{e(" ".join(slide.sources))}">
-        <header><b class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 27V5h7l15 22V5" fill="none" stroke="currentColor" stroke-width="4"/></svg>{BRAND}</b><span>{e(transcript.project_name)}</span></header>
+        <header><b class="brand">{logo_tag() or BRAND}</b><span>{e(transcript.project_name)}</span></header>
         <div class="slide-content"><div class="kicker reveal">{e(slide.kicker)}</div>
         <h2 class="reveal" data-edit-id="s{index}-title">{lines(heading_text(slide.title))}</h2>{body}</div>
         <footer><span>{"CASO FICTICIO / " if transcript.is_mock else ""}ENCUADRE EJECUTIVO / PARA REVISIÓN</span><b>{index:02d} / {total:02d}</b></footer></section>""")
@@ -857,6 +1034,22 @@ def render_presentation_pdf(html_path, pdf_path):
             page.goto(Path(html_path).resolve().as_uri())
             page.evaluate("document.fonts.ready")
             page.emulate_media(media="print")
+            overflow = page.locator(".slide.editorial").evaluate_all("""slides =>
+                slides.flatMap((slide, index) => {
+                    const frame = slide.getBoundingClientRect();
+                    const footer = slide.querySelector('footer').getBoundingClientRect();
+                    const fields = slide.querySelectorAll('.slide-content h2, .slide-content h3, .slide-content p');
+                    return Array.from(fields).some(field => {
+                        const bounds = field.getBoundingClientRect();
+                        return bounds.bottom > footer.top - 16 || bounds.right > frame.right ||
+                            field.scrollWidth > field.clientWidth + 1;
+                    }) ? [index + 1] : [];
+                })
+            """)
+            if overflow:
+                raise ValueError(
+                    f"La presentación excede el área útil en las diapositivas {overflow}."
+                )
             page.add_style_tag(content="@page { size: 1920px 1080px; margin: 0; }")
             page.pdf(
                 path=str(pdf_path),
@@ -878,23 +1071,48 @@ def export_insumos(
     status="awaiting_review",
     transcript_text=None,
     include_sources=True,
+    on_file=None,
 ):
     """Validate first, then publish complete files; no credentials or network access."""
+    done = on_file or (lambda _name: None)
     content.validate_transcript(transcript)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".insumos-", dir=output) as scratch:
         staging = Path(scratch)
-        render_summary(staging / FILENAMES[0], transcript, content)
-        render_brief(staging / FILENAMES[1], transcript, content)
+        if content.editorial:
+            editorial = content.editorial
+            render_one_page(
+                staging / FILENAMES[0],
+                transcript,
+                "Resumen de reunión",
+                editorial.meeting_context,
+                editorial.meeting_rows,
+            )
+            done(FILENAMES[0])
+            render_one_page(
+                staging / FILENAMES[1],
+                transcript,
+                "Ficha del proyecto",
+                "",
+                editorial.brief_rows,
+                editorial.highlights,
+            )
+            done(FILENAMES[1])
+        else:
+            render_summary(staging / FILENAMES[0], transcript, content)
+            done(FILENAMES[0])
+            render_brief(staging / FILENAMES[1], transcript, content)
+            done(FILENAMES[1])
         render_html(staging / FILENAMES[2], transcript, content)
+        done(FILENAMES[2])
         render_presentation_pdf(staging / FILENAMES[2], staging / FILENAMES[3])
+        done(FILENAMES[3])
         names = FILENAMES
         if transcript_text is not None:
-            render_transcript(
-                staging / "transcripcion.pdf", transcript, transcript_text
-            )
-            names = (*FILENAMES, "transcripcion.pdf")
+            (staging / "transcripcion.md").write_bytes(transcript_text.encode("utf-8"))
+            names = (*FILENAMES, "transcripcion.md")
+            done("transcripcion.md")
         manifest = {
             "mock": transcript.is_mock,
             "source_sha256": transcript.fingerprint(),
@@ -944,3 +1162,28 @@ def export_insumos(
             encoding="utf-8",
         )
     return manifest
+
+
+def render_processed_meeting(
+    package,
+    case_id,
+    source,
+    output,
+    *,
+    is_synthetic=False,
+    status="awaiting_review",
+    on_file=None,
+):
+    """Publish the corporate five-file contract from a saved or newly prepared package."""
+    transcript, content = package.corporate_insumos(
+        case_id, source, is_synthetic=is_synthetic
+    )
+    return export_insumos(
+        transcript,
+        content,
+        output,
+        status=status,
+        transcript_text=source,
+        include_sources=False,
+        on_file=on_file,
+    )

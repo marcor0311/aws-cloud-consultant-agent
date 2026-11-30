@@ -224,6 +224,22 @@ class DeckSlide(InputModel):
     sources: list[str] = Field(min_length=1)
 
 
+class EditorialSlide(InputModel):
+    layout: Literal["figures", "timeline", "flow"]
+    title: str = Field(max_length=92)
+    blocks: list[DeckBlock] = Field(min_length=2, max_length=3)
+    caption: str = Field(max_length=145)
+
+
+class EditorialPackage(InputModel):
+    board_purpose: Literal["information", "discussion", "decision"]
+    meeting_context: str = Field(max_length=230)
+    meeting_rows: list[DeckBlock] = Field(min_length=1, max_length=6)
+    brief_rows: list[DeckBlock] = Field(min_length=1, max_length=12)
+    highlights: list[DeckBlock] = Field(max_length=3)
+    deck: list[EditorialSlide] = Field(min_length=1, max_length=6)
+
+
 class MeetingInsumos(InputModel):
     source_sha256: str
     summary: str
@@ -245,6 +261,7 @@ class MeetingInsumos(InputModel):
     proposal: ConsultantProposal | None = None
     facts: list[ProjectFact] = Field(default_factory=list)
     executive: ExecutiveReading | None = None
+    editorial: EditorialPackage | None = None
 
     def validate_transcript(self, transcript: MeetingTranscript):
         if self.source_sha256 != transcript.fingerprint():

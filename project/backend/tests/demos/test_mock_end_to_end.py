@@ -151,7 +151,7 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
         code = mail.inner_text().split()[-1]
         assert code.isdigit() and len(code) == 6
         turn(code, "Correo verificado")
-        turn("El lunes a las 10:15", "Solo se permiten horas en punto o y media")
+        turn("El lunes a las 10:15", "hora en punto o a la media")
         turn("lunes a las 2pm", "Disponible el 2026-11-09 a las 14:00")
         turn("lunes a las 10:30", "¿Las 10:30 de la mañana o de la noche?")
         turn(
@@ -221,7 +221,7 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
             "ficha-proyecto.pdf",
             "presentacion.html",
             "presentacion.pdf",
-            "transcripcion.pdf",
+            "transcripcion.md",
             "speaker-notes.md",
         } <= {path.name for path in published.iterdir()}
         page.get_by_text("Ver contenido del issue").click()

@@ -5,6 +5,7 @@ import re
 from app.preparation.insumos import (
     DeckBlock,
     DeckSlide,
+    EditorialPackage,
     MeetingInsumos,
     MeetingTranscript,
     Point,
@@ -20,8 +21,25 @@ CORPORATE_FILENAMES = (
     "ficha-proyecto.pdf",
     "presentacion.html",
     "presentacion.pdf",
-    "transcripcion.pdf",
+    "transcripcion.md",
 )
+
+CORPORATE_FILE_SETS = (
+    frozenset(CORPORATE_FILENAMES),
+    frozenset((*CORPORATE_FILENAMES[:-1], "transcripcion.pdf")),
+)
+
+CAPTURE_PREFIX = re.compile(
+    r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?"
+    r"(?:Z|[+-]\d{2}:\d{2})\][ \t]+(?=[^:\n]+:)"
+)
+
+
+def transcript_for_preparation(text):
+    """Standardize captured and pasted turns while preserving speaker and order."""
+    lines = (CAPTURE_PREFIX.sub("", line).strip() for line in text.splitlines())
+    return "\n\n".join(line for line in lines if line)
+
 
 PROCESSOR_INSTRUCTIONS = (
     "Organiza en español el contenido completo de la transcripción de Stuart. "
@@ -30,12 +48,38 @@ PROCESSOR_INSTRUCTIONS = (
     "recomendaciones propias, hipótesis ni solicitudes de validación. "
     "Conserva fielmente los acuerdos y lo que la transcripción indique como no acordado; "
     "no inventes información ni conviertas alternativas en decisiones aprobadas. "
-    "Incluye objetivo, problema, alcance, necesidades, requisitos, integraciones, restricciones, "
-    "presupuesto, plazos, riesgos y decisiones dentro del resumen y de la presentación. "
     "No compares con otros proyectos, no añadas antecedentes ni un guion. "
     "No uses etiquetas técnicas confirmed/inferred/unknown en los documentos. "
-    "El contenido debe quedar listo para lectura ejecutiva, sin comentarios sobre el proceso de generación. "
-    "La transcripción se convertirá íntegramente a PDF de forma determinista, sin resumirla."
+    "Escribe para una junta directiva con tiempo limitado: encargo, impacto económico, "
+    "fechas críticas, riesgos materiales y quién responde. Si la reunión no pide una decisión "
+    "de la Junta, el material es para conocimiento y seguimiento; no fabriques una votación. "
+    "Evita etiquetas de proceso, texto de relleno y datos operativos sin impacto de gobierno. "
+    "Escribe las horas con a. m. o p. m. en ambos extremos de cada rango y conserva la "
+    "zona horaria indicada. Si la fuente deja ambiguo el período, no lo inventes. "
+    "La transcripción original se guarda literalmente en Markdown. "
+    "Usa title solo para el nombre corto del proyecto. En editorial incluye board_purpose: "
+    "information por defecto; discussion o decision solo si la fuente lo solicita explícitamente. "
+    "meeting_context con la fecha y participantes mencionados; meeting_rows con 4 a 6 secciones "
+    "breves, máximo 260 caracteres por sección, para propósito, acuerdos, responsables, fechas "
+    "y pendientes. brief_rows es una tabla de 8 a 12 filas con todos los datos cuantitativos "
+    "materiales del encargo: montos, moneda, partidas, pagos, fechas, horarios, volúmenes, "
+    "metas, umbrales, SLA y condiciones de aceptación. Usa frases compactas, no párrafos; "
+    "máximo 280 caracteres por fila y preserva unidades, denominadores, períodos y condiciones. "
+    "highlights muestra hasta tres cifras: label es el valor breve para imprimir en grande "
+    "(por ejemplo USD 60.000 o 15 ene 2027), y text es su descripción. "
+    "En los campos generales evita repetir los párrafos de editorial; usa frases breves con los hechos clave. "
+    "Dedica una fila del resumen a riesgos materiales, si constan en la fuente. "
+    "deck contiene 4 a 5 diapositivas más la portada generada por el sistema. Cada título "
+    "enuncia el mensaje en unas diez palabras; apunta a 5 diapositivas de contenido, sin duplicar hitos. "
+    "Cada diapositiva tiene 2 o 3 bloques visuales "
+    "y como máximo 50 palabras de cuerpo. Varía el recurso: cifras grandes (figures), "
+    "hitos cronológicos (timeline) y responsabilidades relacionadas (flow). En figures y "
+    "timeline, label es solo el valor breve literal (por ejemplo 1.800, USD 14.000 o 21 feb) y text su significado. En flow "
+    "usa un actor o etapa como label y su responsabilidad como text. Usa captions breves "
+    "solo para aclarar supuestos. Evita viñetas y continuaciones. Conserva todas las cifras "
+    "de la ficha exactamente, aunque la presentación seleccione las decisivas. Distingue "
+    "estimaciones, metas, compromisos y resultados medidos. Mantén presentation como "
+    "lista vacía cuando entregues el nuevo deck estructurado."
 )
 
 
@@ -53,6 +97,15 @@ class ProcessedMeeting(OutputModel):
     risks: list[str]
     decisions: list[str]
     presentation: list[Slide]
+    editorial: EditorialPackage | None = None
+
+    @classmethod
+    def generation_schema(cls):
+        schema = cls.model_json_schema()
+        schema["properties"]["editorial"] = {"$ref": "#/$defs/EditorialPackage"}
+        schema["required"].append("editorial")
+        schema["$defs"]["EditorialPackage"]["properties"]["deck"]["maxItems"] = 5
+        return schema
 
     def corporate_insumos(self, case_id, text, *, is_synthetic=False):
         """Adapt content to the existing renderer, without inventing meeting facts."""
@@ -91,7 +144,7 @@ class ProcessedMeeting(OutputModel):
                 sources=["transcript"],
             )
         ]
-        for slide in self.presentation:
+        for slide in () if self.editorial else self.presentation:
             groups = []
             for bullet in slide.bullets:
                 if (
@@ -138,6 +191,7 @@ class ProcessedMeeting(OutputModel):
             budget=point(self.budget),
             timeline=point(self.timeline),
             presentation=slides,
+            editorial=self.editorial,
         )
         return transcript, content.validate_transcript(transcript)
 
@@ -167,4 +221,11 @@ class ProcessedMeeting(OutputModel):
             f"## {slide.title}\n\n" + "\n".join(f"- {line}" for line in slide.bullets)
             for slide in self.presentation
         )
+        if self.editorial:
+            slides = "\n\n".join(
+                f"## {slide.title}\n\n"
+                + "\n".join(f"{block.label} — {block.text}" for block in slide.blocks)
+                + (f"\n\n{slide.caption}" if slide.caption else "")
+                for slide in self.editorial.deck
+            )
         return {"executive-summary.md": summary, "presentation.md": slides}
