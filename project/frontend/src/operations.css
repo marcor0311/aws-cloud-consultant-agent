@@ -611,3 +611,9 @@ dd { margin: 0; }
 .history-banner p { margin: 0; }
 .workspace.frozen form, .workspace.frozen .actions, .workspace.frozen #rehearsal-approve,
 .workspace.frozen #rehearsal-opening-actions, .workspace.frozen [id$="-retry"] { display: none !important; }
+
+/* Deterministic GitHub step left pending: one big, obvious action. */
+.handoff-button { display: block; margin: 1rem auto 0; padding: .9rem 2rem; font-size: 1.05rem;
+  font-weight: 600; color: #fff; background: #1f883d; border: 0; border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(31, 136, 61, .3); cursor: pointer; }
+.handoff-button:hover { background: #1a7f37; }

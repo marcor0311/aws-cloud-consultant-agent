@@ -1120,6 +1120,8 @@ class LiveDashboardFlow(DashboardFlow):
                 "failed": (failed and status != "awaiting_review")
                 or status == "blocked_for_finops_inputs",
                 "blocked_for_finops": status == "blocked_for_finops_inputs",
+                "handoff_pending": status == "ready_for_finops"
+                and bool((getattr(self, "finops_handoff", None) or {}).get("pending")),
                 "can_retry": bool(
                     issue
                     and not running
@@ -1159,11 +1161,68 @@ class LiveDashboardFlow(DashboardFlow):
                     or (record.get("issue") or {}).get("assignee")
                     or "",
                 )
+            # FinOps (Codex) starts only when it can really receive the handoff.
+            self.call(
+                self.architecture,
+                "obtener_handoff_finops",
+                expediente_id=case_id,
+                revision=done.get("revision")
+                or self.call(
+                    self.architecture, "consultar_arquitectura", expediente_id=case_id
+                )["state"]["revision"],
+            )
             self.finops_handoff = done
             return done.get("status") == "delivered"
         except Exception as error:
-            self.finops_handoff = {"error": str(error)}
+            self.finops_handoff = {"error": str(error), "pending": True}
             return False
+
+    def architecture_handoff(self, case_id):
+        """Button: run the deterministic GitHub handoff to FinOps again."""
+        if case_id != self._case_id():
+            raise ValueError("El expediente activo cambió. Actualiza el dashboard.")
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        self.call(
+            self.architecture,
+            "entregar_a_finops",
+            expediente_id=case_id,
+            repositorio=record["repository"]["full_name"],
+            issue=record["issue"]["number"],
+            asignado=os.getenv("FINOPS_GITHUB_LOGIN")
+            or (record.get("issue") or {}).get("assignee")
+            or "",
+        )
+        return self.snapshot()
+
+    def _engineering_handoff(self, case_id, record, revision):
+        """Agent 4 hands off on GitHub (costs PR, issues) before engineering starts."""
+        try:
+            done = self.call(
+                self.finops,
+                "consultar_entrega_ingenieria",
+                expediente_id=case_id,
+                revision=revision,
+            )
+            if done.get("status") == "delivered":
+                return done
+            finops_issue = (
+                (getattr(self, "finops_handoff", None) or {}).get("finops_issue") or {}
+            ).get("number")
+            if not finops_issue:
+                return {"error": "Falta el issue de FinOps creado por Arquitectura."}
+            return self.call(
+                self.finops,
+                "entregar_a_ingenieria",
+                expediente_id=case_id,
+                revision=revision,
+                repositorio=record["repository"]["full_name"],
+                issue_finops=finops_issue,
+                asignado=os.getenv("ENGINEERING_GITHUB_LOGIN")
+                or (record.get("issue") or {}).get("assignee")
+                or "",
+            )
+        except Exception as error:
+            return {"error": f"No se pudo entregar a Ingeniería en GitHub: {error}"}
 
     def _finops_view(self, case_id, record):
         """Once Architecture approves, Agent 4 estimates on its own; FinOps decides."""
@@ -1276,6 +1335,16 @@ class LiveDashboardFlow(DashboardFlow):
         if finops:
             view["process_stage"] = 4
         if not finops or finops.get("decided") != "approved":
+            return view
+        handoff = self._engineering_handoff(case_id, record, finops["revision"])
+        if handoff.get("status") == "delivered":
+            finops["status"] = (
+                f"Entregado a Ingeniería: PR {handoff['pull_request']['url']} integrado "
+                f"en main, issue de FinOps cerrado e issue {handoff['next_issue']['url']} "
+                "creado."
+            )
+        else:
+            finops["status"] = handoff.get("error") or "Integrando costos en main…"
             return view
         engineering = self._engineering_view(case_id, record, finops["revision"])
         view.update(engineering)

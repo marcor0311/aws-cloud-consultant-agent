@@ -216,6 +216,30 @@ def create_server(service):
         return call(service.register_engineering_issue, expediente_id, revision, recibo)
 
     @server.tool()
+    def entregar_a_ingenieria(
+        expediente_id: str,
+        revision: int,
+        repositorio: str,
+        issue_finops: int,
+        asignado: str = "",
+    ) -> dict[str, Any]:
+        """Integra los costos en main por PR, cierra el issue de FinOps y crea el de
+        Ingeniería. Es reanudable e idempotente."""
+        return call(
+            service.deliver_to_engineering,
+            expediente_id,
+            revision,
+            repositorio,
+            issue_finops,
+            asignado,
+        )
+
+    @server.tool()
+    def consultar_entrega_ingenieria(expediente_id: str, revision: int) -> dict:
+        """Estado del handoff de GitHub hacia Ingeniería."""
+        return call(service.engineering_github_handoff, expediente_id, revision)
+
+    @server.tool()
     def obtener_handoff_ingenieria(expediente_id: str, revision: int) -> dict:
         """Entrega a Codex el contrato exacto listo para el MCP de Ingeniería."""
         return call(service.get_engineering_handoff, expediente_id, revision)

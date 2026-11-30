@@ -272,6 +272,11 @@ def dashboard(flow):
             check_origin(request)
             return guarded(flow.retry_architecture, case_id)
 
+        @app.post("/rehearsal/architecture/{case_id}/handoff")
+        def architecture_handoff(case_id: str, request: Request):
+            check_origin(request)
+            return guarded(flow.architecture_handoff, case_id)
+
         @app.post("/rehearsal/architecture/decision")
         def architecture_decision(message: Vote, request: Request, response: Response):
             response.headers["Cache-Control"] = "no-store"

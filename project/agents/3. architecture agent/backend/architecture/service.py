@@ -333,19 +333,47 @@ class ArchitectureService:
             raise ValueError("Solo se entrega a FinOps una revisión aprobada.")
         key = f"architecture-finops-github:{case_id}:{state['revision']}"
         record = (self.store.get(key) if self.store else None) or {}
-        if record.get("status") == "delivered":
-            return record
-        documents = self._publication_documents(state)
-        record = handoff_to_finops(
-            state=state,
-            documents=documents,
-            repository=repository,
-            issue_number=issue_number,
-            assignee=assignee,
-            record=record,
-        )
+        if record.get("status") != "delivered":
+            record = handoff_to_finops(
+                state=state,
+                documents=self._publication_documents(state),
+                repository=repository,
+                issue_number=issue_number,
+                assignee=assignee,
+                record=record,
+            )
         if self.store:
             self.store.put(key, "architecture_finops_github", record)
+            revision = state["revision"]
+            pr = record["pull_request"]
+            issue = record["finops_issue"]
+            # Same records the Codex/GitHub MCP path leaves, so FinOps can receive it.
+            for record_key, kind, payload in (
+                (
+                    f"architecture-github-approval:{case_id}:{revision}",
+                    "architecture_github_approval",
+                    {
+                        "pull_request_url": pr["url"],
+                        "pull_request_number": pr["number"],
+                        "merge_commit_sha": pr["merge_commit"],
+                        "source_issue_url": record["architecture_issue_closed"],
+                        "reviewer": assignee,
+                        "integration": "deterministic",
+                    },
+                ),
+                (
+                    f"architecture-finops-issue:{case_id}:{revision}",
+                    "architecture_finops_issue",
+                    {
+                        "issue_url": issue["url"],
+                        "issue_number": issue["number"],
+                        "assignees": [assignee] if assignee else [],
+                    },
+                ),
+            ):
+                if not self.store.get(record_key):
+                    self.store.put(record_key, kind, payload)
+            self._sync(case_id)
         return record
 
     def history(self, case_id):
@@ -953,6 +981,26 @@ class ArchitectureService:
                 after_step="architect_review",
             )
             self.graph.continue_run(self.thread_id(case_id))
+            if self.store:
+                # The completed usage amends this revision: keep its stored copy in step.
+                self.store.put(
+                    f"architecture-artifact:{case_id}:{state['revision']}",
+                    "architecture_artifact",
+                    {
+                        "case_id": case_id,
+                        "revision": state["revision"],
+                        "artifact_sha256": digest,
+                        "package": payload,
+                        "documents": documents,
+                    },
+                )
+                handoff = (self.get(case_id)["state"].get("handoff")) or {}
+                if handoff:
+                    self.store.put(
+                        f"architecture-handoff:{case_id}:{state['revision']}",
+                        "architecture_handoff",
+                        handoff,
+                    )
             self._sync(case_id)
             return {**self.get(case_id), "completed_dimensions": filled}
 

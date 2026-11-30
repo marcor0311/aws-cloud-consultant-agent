@@ -555,6 +555,51 @@ class FinOpsService:
             }
         return self.decide(case_id, revision, decision)
 
+    def engineering_github_handoff(self, case_id, revision):
+        return self.store.get(f"finops-engineering-github:{case_id}:{revision}") or {}
+
+    def deliver_to_engineering(
+        self, case_id, revision, repository, finops_issue, assignee=""
+    ):
+        """Stage 4 → 5 on GitHub (issues.md): costs PR into main, close the FinOps
+        issue and open the engineering issue. Resumable and idempotent."""
+        from app.integrations.github_handoff import deliver_stage
+
+        decision = self.current_decision(case_id, revision) or {}
+        if decision.get("decision") != "approved":
+            raise ValueError("FinOps todavía no aprobó la estimación.")
+        key = f"finops-engineering-github:{case_id}:{revision}"
+        record = self.store.get(key) or {}
+        if record.get("status") == "delivered":
+            return record
+        documents = self.documents(case_id, revision)
+        folder = f"docs/04-finops/v{revision:03d}"
+        record = deliver_stage(
+            repository=repository,
+            branch=f"finops/v{revision:03d}",
+            folder=folder,
+            documents=documents,
+            commit_message=f"docs(finops): costos de la arquitectura v{revision:03d}",
+            pr_title=f"FinOps: costos de la arquitectura v{revision:03d}",
+            pr_body=f"Estimación aprobada por FinOps.\n\nCloses #{finops_issue}",
+            close_issue=finops_issue,
+            close_comment="Costos aprobados e integrados en main con {pr}.",
+            next_title=f"[Ingeniería] Implementación Terraform de la arquitectura v{revision:03d}",
+            next_body=(
+                "## Entrega de FinOps\n\n"
+                "- PR de costos: {pr}\n- Commit en main: `{commit}`\n"
+                f"- Costos y Excel: `{folder}/`\n"
+                f"- Arquitectura: `docs/03-architecture/versions/v{revision:03d}/`\n"
+                f"- Issue de FinOps cerrado: #{finops_issue}\n\n"
+                "## Tarea\n\nImplementar la arquitectura aprobada como Terraform (IaC) "
+                "con los módulos de línea base y abrir el PR para revisión del arquitecto.\n"
+            ),
+            assignee=assignee,
+            record=record,
+        )
+        self.store.put(key, "finops_engineering_github", record)
+        return record
+
     def current_decision(self, case_id, revision):
         reference = (
             self.store.get(self._analysis_pointer(case_id, revision)) or {}

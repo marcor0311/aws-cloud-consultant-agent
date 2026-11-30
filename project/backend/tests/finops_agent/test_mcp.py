@@ -259,6 +259,8 @@ def test_dedicated_finops_server_exposes_only_finops_tools(tmp_path):
             "registrar_merge_finops_github",
             "preparar_issue_ingenieria",
             "registrar_issue_ingenieria",
+            "entregar_a_ingenieria",
+            "consultar_entrega_ingenieria",
             "obtener_handoff_ingenieria",
             "registrar_aceptacion_handoff_ingenieria",
             "iniciar_trabajo_finops",
