@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from app.integrations.errors import ProviderError
-from app.preparation.processing import CORPORATE_FILENAMES
+from app.preparation.processing import CORPORATE_FILE_SETS
 from app.project_opening.models import (
     OpeningRequest,
     PlanChanged,
@@ -217,7 +217,7 @@ class OpeningConversation:
                 and (
                     len(manifest.get("files", [])) in {3, 6}
                     or {f["name"] for f in manifest.get("files", [])}
-                    == set(CORPORATE_FILENAMES)
+                    in CORPORATE_FILE_SETS
                 )
                 and not self.store.get(f"opening:{case_id}")
                 # A rejection ends the flow; the Engagement Manager takes over.

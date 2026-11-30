@@ -210,10 +210,12 @@ def consultar_horarios(
         if fecha_solicitada.strip():
             requested_day = _parse_requested_date(fecha_solicitada, now)
             if not now.date() <= requested_day <= horizon_end.date():
-                raise ValueError("La fecha debe estar dentro de los próximos 14 días.")
+                raise ValueError(
+                    "Por ahora solo puedo agendar dentro de las próximas dos semanas. ¿Le sirve algún día antes?"
+                )
 
         if hora_solicitada.strip() and requested_day is None:
-            raise ValueError("Primero hace falta saber qué fecha quiere consultar.")
+            raise ValueError("¿Para qué día sería? Así reviso esa hora.")
 
         requested_time = (
             _parse_requested_time(hora_solicitada) if hora_solicitada.strip() else None
@@ -408,9 +410,9 @@ def agendar_reunion(
     now = datetime.now(TIME_ZONE).replace(second=0, microsecond=0)
     if not _is_within_policy(start, now):
         raise ValueError(
-            "Ese horario no cumple las reglas: debe ser un espacio libre de 30 minutos, "
-            "de lunes a viernes, con inicio entre 08:00 y 11:30 o entre 13:00 y 16:30, "
-            "solo en punto o y media, dentro de los próximos 14 días."
+            "Ese horario no está disponible. Puedo agendar media hora de lunes a viernes, "
+            "en las próximas dos semanas, de ocho a doce o de una a cinco, "
+            "empezando a la hora en punto o a la media."
         )
 
     service = _calendar_service()
@@ -441,9 +443,7 @@ def agendar_reunion(
             start.strftime("%Y-%m-%d %H:%M"),
             end.strftime("%H:%M"),
         )
-        raise ValueError(
-            "Ese espacio ya no está disponible. Vuelve a consultar horarios y ofrece otras opciones."
-        )
+        raise ValueError("Uy, ese espacio se acaba de ocupar. ¿Le busco otra hora?")
 
     description = (
         f"Reunión de 30 minutos con Stuart, gerente de Relaciones con el Cliente.\n"
@@ -725,7 +725,8 @@ def reagendar_reunion(
     start = _parse_rfc3339(nuevo_inicio)
     if not _is_within_policy(start, now):
         raise ValueError(
-            "El nuevo horario debe iniciar en punto o y media, entre 08:00 y 11:30 o entre 13:00 y 16:30, en un día hábil de las próximas dos semanas."
+            "Ese nuevo horario no está disponible. Puedo moverla a un día entre semana de las "
+            "próximas dos semanas, de ocho a doce o de una a cinco, empezando a la hora en punto o a la media."
         )
     service = _calendar_service()
     original = _get_manageable_event(service, evento_id, email, now)

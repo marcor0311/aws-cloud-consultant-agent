@@ -96,7 +96,7 @@ const QUESTIONS = {
   meeting: ["Cliente", "Escribe las necesidades de la reunión."],
   review: ["Stuart", "Revisa y aprueba los insumos."],
   script: ["Stuart", "Revisa y aprueba el guion."],
-  board: ["Junta directiva", "Registra los cuatro votos de prueba."],
+  board: ["Junta directiva", "La junta debe votar: se requieren los 4 votos a favor."],
   direction: ["Stuart", "Registra la decisión o confirma la apertura."],
 };
 
@@ -238,7 +238,8 @@ function paintRoute(route, transferred, animate) {
 export function renderMap(state, {animate = false, busy = false} = {}) {
   const previous = current;
   current = state.receipt ? 2 : ["board", "direction"].includes(state.stage) || state.outcome ? 1 : 0;
-  if (state.mode === "live") current = Math.max(0, Math.min(5, state.process_stage - 1));
+  const finished = state.process_status === "completed";
+  if (state.mode === "live") current = finished ? nodes.length : Math.max(0, Math.min(5, state.process_stage - 1));
   const stopped = state.outcome === "rejected" || state.outcome === "cancelled";
   let question = stopped || busy ? null : QUESTIONS[state.stage];
   if (state.mode === "live" && !busy) {
@@ -266,22 +267,30 @@ export function renderMap(state, {animate = false, busy = false} = {}) {
       if (state.receipt) text = "Asignado";
       if (state.outcome === "rejected") text = "Rechazado";
       if (state.outcome === "cancelled") text = "Cancelado";
+      // After the meeting: generation pending, then generating the documents.
+      const prep = state.mode === "live" && state.preparation;
+      if (prep && !busy) {
+        const labels = {pending: ["waiting", "Generación pendiente"], generating: ["generating", "Generando…"],
+          ready: ["active", "Listo para revisión"], error: ["stopped", "Generación detenida"]};
+        [tone, text] = labels[prep.state] || [tone, text];
+      }
     }
     node.dataset.state = tone;
     node.setAttribute("aria-label", `${AGENTS[index].title}, ${text}`);
     label.textContent = text;
     person.classList.toggle("is-waiting", isWaiting);
     link.classList.toggle("is-waiting", isWaiting);
-    if (routes[index]) paintRoute(routes[index], handoffs.has(AGENTS[index].transfer), animate);
+    if (routes[index]) paintRoute(routes[index], finished || handoffs.has(AGENTS[index].transfer), animate);
   });
   paintRoute(rework, handoffs.has("stage-4:stage-3"), animate);
-  if (selected === previous && current !== previous) inspect(current);
+  const last = Math.min(current, nodes.length - 1); // A finished project has no current stage.
+  if (selected === previous && current !== previous) inspect(last);
 
   task.hidden = !question && !busy;
   task.dataset.busy = busy;
   document.getElementById("respond-to-task").hidden = busy;
   if (question || busy) {
-    const [person, action] = question || [AGENTS[current].title, "Procesando…"];
+    const [person, action] = question || [AGENTS[last].title, "Procesando…"];
     document.getElementById("human-name").textContent = person;
     document.getElementById("human-action").textContent = action;
   }

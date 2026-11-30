@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
 from app.preparation.deliveries import SCRIPT_NAME
-from app.preparation.processing import CORPORATE_FILENAMES
+from app.preparation.processing import CORPORATE_FILE_SETS
 
 PREFIX = "AWS Cloud Consulting Project"
 TEMPLATE = "marcor0311/aws-cloud-consulting-project-template"
@@ -99,10 +99,9 @@ class OpeningRequest(Input):
     def unique_files(self, info: ValidationInfo):
         names = [file.name for file in self.files]
         unique_names = set(names)
-        corporate_names = set(CORPORATE_FILENAMES)
-        if len(names) == len(unique_names) and unique_names in (
-            corporate_names,
-            corporate_names | {SCRIPT_NAME},
+        if len(names) == len(unique_names) and any(
+            unique_names in (corporate_names, corporate_names | {SCRIPT_NAME})
+            for corporate_names in CORPORATE_FILE_SETS
         ):
             slug(self.company)
             return self

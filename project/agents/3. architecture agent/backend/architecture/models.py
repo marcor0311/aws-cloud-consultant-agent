@@ -484,3 +484,45 @@ class ArchitectureFinOpsHandoff(Contract):
         if self.handoff_status == "blocked" and not self.blocking_reasons:
             raise ValueError("Un handoff bloqueado debe explicar la causa.")
         return self
+
+
+# What the architect reviews from Agent 3, and the review flow until FinOps.
+ARCHITECT_DELIVERABLES = (
+    {
+        "id": "requirements",
+        "title": "Especificación de requisitos",
+        "files": ["requirements.md"],
+    },
+    {"id": "plan", "title": "Plan de arquitectura", "files": ["plan.md"]},
+    {
+        "id": "diagram",
+        "title": "Diagrama AWS como código",
+        "files": ["architecture.aws-dac.yaml", "architecture.png"],
+    },
+    {
+        "id": "adrs",
+        "title": "ADRs: decisiones, alternativas, pros y contras",
+        "files": ["adrs.md"],
+    },
+    {
+        "id": "policies",
+        "title": "Políticas como código",
+        "files": ["security.md", "policies/*.json"],
+    },
+    {
+        "id": "cost",
+        "title": "Estimación inicial de costos",
+        "files": ["cost-estimate.md"],
+    },
+)
+
+ARCHITECT_REVIEW_FLOW = (
+    {"id": "generate", "title": "Generar los entregables"},
+    {"id": "pull_request", "title": "Abrir el PR de arquitectura"},
+    {"id": "approval", "title": "El arquitecto aprueba o pide cambios"},
+    {"id": "merge", "title": "Fusionar el PR aprobado"},
+    {
+        "id": "finops",
+        "title": "Cerrar el issue de Arquitectura y crear el issue de FinOps",
+    },
+)

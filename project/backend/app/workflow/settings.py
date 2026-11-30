@@ -37,6 +37,7 @@ class WorkflowSettings:
     documents_dir: Path | None = None
     preparation_max_output_tokens: int = 6000
     preparation_max_attempts: int = 3
+    preparation_reasoning_effort: str = "medium"
 
     @classmethod
     def from_environment(cls):
@@ -104,6 +105,9 @@ class WorkflowSettings:
             inference_enabled=inference_enabled,
             preparation_max_output_tokens=max_tokens,
             preparation_max_attempts=max_attempts,
+            preparation_reasoning_effort=os.getenv(
+                "WORKFLOW_PREPARATION_REASONING_EFFORT", "medium"
+            ),
             preparation_provider=provider,
             slack_token=os.getenv("SLACK_BOT_TOKEN", ""),
             slack_user_id=os.getenv("SLACK_EM_USER_ID", ""),

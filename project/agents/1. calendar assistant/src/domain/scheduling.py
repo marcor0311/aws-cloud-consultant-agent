@@ -199,7 +199,18 @@ def _format_available_ranges(slots: list[dict[str, str]]) -> list[str]:
 
 
 def _parse_requested_date(value: str, now: datetime) -> date:
-    phrase = " ".join(value.strip().split())
+    phrase = " ".join(value.strip(" ,.?¿!¡").split())
+    # People chat: "mejor el viernes", "puede ser mañana", "para el lunes".
+    phrase = (
+        re.sub(
+            r"^(?:(?:mejor|entonces|pues|bueno|ok|okay|sí|si|no|y|o|tal vez|quizás|quizá|"
+            r"puede ser|podría ser|me sirve|me queda|para|qué tal|que tal|el día)\s*,?\s*)+",
+            "",
+            phrase,
+            flags=re.IGNORECASE,
+        ).strip(" ,.?¿!¡")
+        or phrase
+    )
     try:
         return date.fromisoformat(phrase)
     except ValueError:
@@ -231,7 +242,7 @@ def _parse_requested_date(value: str, now: datetime) -> date:
     )
     if parsed is None:
         raise ValueError(
-            "No pude interpretar esa fecha. Pídele a la persona que la aclare."
+            "No le entendí bien la fecha. ¿Me dice qué día le queda bien? Por ejemplo, el martes o el 3 de diciembre."
         )
     return parsed.astimezone(TIME_ZONE).date()
 
@@ -246,12 +257,13 @@ def _policy_problem(start: datetime, now: datetime) -> str | None:
         return None
     local = start.astimezone(TIME_ZONE)
     if not now <= local <= now + BOOKING_HORIZON:
-        return "Esa hora ya pasó o está fuera de las próximas dos semanas."
+        return "Esa fecha no me calza: solo puedo agendar dentro de las próximas dos semanas."
     if local.weekday() >= 5:
-        return "Las reuniones son de lunes a viernes."
+        return "Ese día no tenemos reuniones; Stuart atiende de lunes a viernes."
     return (
-        "Las reuniones de treinta minutos inician en punto o y media, "
-        "de ocho a once y media de la mañana y de una a cuatro y media de la tarde."
+        "Esa hora no me calza. Las reuniones duran media hora y tengo espacios "
+        "en la mañana, de ocho a doce, y en la tarde, de una a cinco. "
+        "Puedo agendarle a la hora en punto o a la media, por ejemplo nueve o nueve y media."
     )
 
 
@@ -284,14 +296,16 @@ def _parse_requested_time(value: str) -> time:
     match = re.fullmatch(r"\s*(\d{1,2})(?::(\d{1,2}))?\s*", normalized)
     if not match:
         raise ValueError(
-            "Solo se permiten horas en punto o y media; pide que aclare la hora."
+            "No le entendí bien la hora. ¿Me la repite? Puede ser en punto o y media, "
+            "por ejemplo diez o diez y media."
         )
 
     hour = int(match.group(1))
     minute = int(match.group(2) or 0)
     if not 0 <= hour <= 23 or minute not in (0, 30):
         raise ValueError(
-            "Solo se permiten horas en punto o y media, con minutos 00 o 30."
+            "Las citas empiezan a la hora en punto o a la media, por ejemplo diez o diez y media. "
+            "¿Cuál de esas le queda mejor?"
         )
     if is_pm and not is_am and 1 <= hour <= 11:
         hour += 12

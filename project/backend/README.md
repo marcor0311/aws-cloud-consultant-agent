@@ -208,7 +208,7 @@ componentes y las reglas de dependencia.
 ### Preparación en segundo plano y `/prepare`
 
 El procesador actual reutiliza el generador corporativo y publica `resumen-reunion.pdf`,
-`ficha-proyecto.pdf`, `presentacion.html`, `presentacion.pdf` y `transcripcion.pdf` en `insumos/<case_id>/`, carpeta excluida de Git. La respuesta
+`ficha-proyecto.pdf`, `presentacion.html`, `presentacion.pdf` y `transcripcion.md` en `insumos/<case_id>/`, carpeta excluida de Git. La respuesta
 MCP incluye los cinco nombres y rutas para abrirlos. No genera guion ni
 preguntas de descubrimiento. La transcripción es la fuente completa del contenido.
 Ver [contrato y lectura de documentos](../../docs/insumos.md).

@@ -8,7 +8,11 @@ from threading import RLock
 
 from app.preparation.deliveries import PreparationDeliveries
 from app.preparation.models import ExecutivePackage
-from app.preparation.processing import CORPORATE_CONTRACT, DOCUMENT_CONTRACTS
+from app.preparation.processing import (
+    CORPORATE_CONTRACT,
+    DOCUMENT_CONTRACTS,
+    ProcessedMeeting,
+)
 from app.preparation.speaker_notes import presentation_digest
 from app.preparation.state import (
     input_hash,
@@ -319,9 +323,12 @@ class PreparationService:
                     package = self.package_model.model_validate(
                         state.get("package", {})
                     )
-                    if not package.presentation or any(
-                        not slide.title.strip() for slide in package.presentation
-                    ):
+                    slides = (
+                        package.editorial.deck
+                        if isinstance(package, ProcessedMeeting) and package.editorial
+                        else package.presentation
+                    )
+                    if not slides or any(not slide.title.strip() for slide in slides):
                         raise ValueError(
                             "La aprobación requiere una presentación estructurada."
                         )
