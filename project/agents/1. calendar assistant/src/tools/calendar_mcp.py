@@ -21,11 +21,13 @@ from src.domain.scheduling import (
     TIME_ZONE,
     TIME_ZONE_NAME,
     WEEKDAYS_ES,
+    AmbiguousTimeError,
     _day_slots,
     _format_available_ranges,
     _is_within_policy,
     _parse_requested_date,
     _parse_requested_time,
+    _policy_problem,
     _slot_is_free,
     _time_phrase,
 )
@@ -216,8 +218,15 @@ def consultar_horarios(
         requested_time = (
             _parse_requested_time(hora_solicitada) if hora_solicitada.strip() else None
         )
+    except AmbiguousTimeError as question:
+        return {"estado": "hora_ambigua", "respuesta_para_decir": str(question)}
     except ValueError as error:
         return {"estado": "horario_invalido", "error": str(error)}
+    if requested_day and requested_time:
+        # Reject hours outside the policy before spending a Google round trip.
+        start = datetime.combine(requested_day, requested_time, TIME_ZONE)
+        if problem := _policy_problem(start, now):
+            return {"estado": "fuera_de_horario", "respuesta_para_decir": problem}
     correo_confirmado = _require_confirmed_email(correo_confirmado)
     try:
         service = _calendar_service()

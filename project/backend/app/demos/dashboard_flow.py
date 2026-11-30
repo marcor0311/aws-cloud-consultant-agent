@@ -79,7 +79,7 @@ class ChatState(TypedDict, total=False):
     slot: str
     meet_url: str
     proposed_day: str | None
-    proposed_hour: str | None
+    pending_time: str | None
     started: float
     case_id: str
     opening_session: str
@@ -353,6 +353,8 @@ class DashboardFlow:
         return {
             "stage": "confirm_slot" if slot else "slot",
             "slot": slot or "",
+            # The MCP asks morning or afternoon; keep the hour for the answer.
+            "pending_time": time if result.get("estado") == "hora_ambigua" else None,
             "reply": (
                 f"Disponible el {slot[:10]} a las {slot[11:16]}, hora de Costa Rica. ¿Confirmas?"
                 if slot

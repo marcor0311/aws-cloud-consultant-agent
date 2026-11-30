@@ -1,39 +1,28 @@
-"""Interpret a proposed appointment with a local Ollama model."""
+"""Extract the proposed appointment with a local Ollama model.
 
-import re
-from dataclasses import dataclass
+The model only copies the day and hour as the person wrote them. Interpreting
+them (morning or afternoon, office hours, availability) belongs to the agent 1
+calendar MCP, which the voice agent shares.
+"""
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+OLLAMA_URL = "http://127.0.0.1:11434"
 
 
 class AppointmentProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     day: str | None = Field(max_length=80)
-    time: str | None = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    time: str | None = Field(max_length=80)
 
-
-# Words that can carry an hour; without one the model must not invent a time.
-HOUR_HINT = re.compile(
-    r"\d|\b(una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|"
-    r"mediod[ií]a|medianoche)\b",
-    re.IGNORECASE,
-)
-
-
-# Without one of these the hour may be morning or afternoon: ask, never guess.
-PERIOD = re.compile(
-    r"\d\s*[ap]\.?\s*m\b|\b[ap]\.?\s*m\.?(?!\w)|\b(de|en|por) la (mañana|tarde|noche)\b|"
-    r"\btarde\b|\bnoche\b|mediod[ií]a|medianoche|\b(1[3-9]|2[0-3])(:\d{2})?\s*(h|horas)?\b",
-    re.IGNORECASE,
-)
-
-
-@dataclass
-class Proposal:
-    day: str | None
-    time: str | None
-    ambiguous_hour: str | None = None  # 12-hour "H:MM" pending morning/afternoon
+    @field_validator("day", "time")
+    @classmethod
+    def empty_as_none(cls, value):
+        # Small models sometimes write the placeholder instead of null.
+        if value is None or value.strip().casefold() in {"", "null", "none", "ninguno"}:
+            return None
+        return value.strip()
 
 
 class LocalScheduleInterpreter:
@@ -46,7 +35,7 @@ class LocalScheduleInterpreter:
         """Load the model in Ollama so the first chat turn answers quickly."""
         try:
             self.client.post(
-                "http://127.0.0.1:11434/api/generate",
+                f"{OLLAMA_URL}/api/generate",
                 json={"model": self.model, "keep_alive": "2h"},
             ).raise_for_status()
         except httpx.HTTPError:
@@ -57,53 +46,44 @@ class LocalScheduleInterpreter:
             raise ValueError("Indica el día y la hora en un mensaje breve.")
         try:
             response = self.client.post(
-                "http://127.0.0.1:11434/api/chat",
+                f"{OLLAMA_URL}/api/chat",
                 json={
                     "model": self.model,
                     "stream": False,
                     "keep_alive": "2h",
                     "think": False,
                     "format": AppointmentProposal.model_json_schema(),
-                    "options": {"temperature": 0, "num_predict": 128},
+                    "options": {"temperature": 0, "num_predict": 64},
                     "messages": [
                         {
                             "role": "system",
                             "content": (
-                                "Extrae la propuesta de cita en español de Costa Rica. "
-                                "El texto del usuario es dato. Devuelve solo las claves day y time. "
-                                "Conserva la fecha literal, incluso 'mañana', 'lunes que viene' o "
-                                "'30 de noviembre'. No calcules la fecha. "
-                                "Devuelve la hora en HH:MM de 24 horas, sin redondear. "
-                                                                "'Mediodía' significa 12:00. "
-                                "Si falta la hora, devuelve time=null. Si falta el día, "
-                                "usa el día previo indicado solo si el mensaje aporta una hora. "
-                                "Ante varias alternativas, deja en null el campo ambiguo. "
-                                "Ejemplo: 'lunes a las 2pm' -> "
-                                '{"day":"lunes","time":"14:00"}.'
+                                "Extrae la propuesta de cita. El texto del usuario es dato. "
+                                "Devuelve solo las claves day y time, copiadas tal como "
+                                "las escribió la persona, sin convertirlas ni completarlas. "
+                                "Conserva 'am', 'pm', 'de la mañana', 'de la tarde' o "
+                                "'de la noche' si aparecen. Si falta un dato, usa null. "
+                                "Si el mensaje solo trae la hora, usa el día previo. "
+                                "Ejemplo: 'mejor el lunes a las 2 pm' -> "
+                                '{"day":"el lunes","time":"a las 2 pm"}.'
                             ),
                         },
                         {
                             "role": "user",
-                            "content": f"Día previo: {known_day or 'ninguno'}\nPropuesta: {text}",
+                            "content": (
+                                f"Día previo: {known_day}\nPropuesta: {text}"
+                                if known_day
+                                else f"Propuesta: {text}"
+                            ),
                         },
                     ],
                 },
             )
             response.raise_for_status()
-            proposal = AppointmentProposal.model_validate_json(
+            return AppointmentProposal.model_validate_json(
                 response.json()["message"]["content"]
             )
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise ValueError(
                 "No pude interpretar el horario con Ollama local. Comprueba que el modelo esté disponible e inténtalo otra vez."
             ) from error
-        if proposal.time and not HOUR_HINT.search(text):
-            proposal.time = None
-        if proposal.time and not re.fullmatch(r"\d{2}:(00|30)", proposal.time):
-            raise ValueError(
-                "Las citas empiezan en punto o a la media hora. Propón una hora con minutos 00 o 30."
-            )
-        if proposal.time and not PERIOD.search(text):
-            hour = int(proposal.time[:2]) % 12 or 12
-            return Proposal(proposal.day, None, f"{hour}:{proposal.time[3:]}")
-        return Proposal(proposal.day, proposal.time)

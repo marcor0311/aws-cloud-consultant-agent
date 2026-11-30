@@ -153,8 +153,9 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
         turn(code, "Correo verificado")
         turn("El lunes a las 10:15", "Solo se permiten horas en punto o y media")
         turn("lunes a las 2pm", "Disponible el 2026-11-09 a las 14:00")
+        turn("lunes a las 10:30", "¿Las 10:30 de la mañana o de la noche?")
         turn(
-            "Quiero una reunión el lunes a las 10:30",
+            "Quiero una reunión el lunes a las 10:30 am",
             "Disponible el 2026-11-09 a las 10:30",
         )
         expect(mail).not_to_contain_text("Invitación de calendario")
