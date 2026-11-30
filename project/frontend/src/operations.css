@@ -605,8 +605,9 @@ dd { margin: 0; }
 .workspace[data-agent="6"] #rehearsal-presentation .budget-row input[type="text"],
 .workspace[data-agent="6"] #rehearsal-presentation-audience { width: 12rem; }
 
-/* Read-only history of a finished stage, opened from the map. */
-.history-view { margin-bottom: 1rem; }
-.history-view .section-heading { justify-content: space-between; }
-#history-chat { display: grid; gap: .6rem; align-content: start; max-height: 62vh; overflow-y: auto; padding: .5rem .25rem; }
-#history-chat .history-empty { color: var(--muted, #6e6e73); }
+/* Frozen view of a delivered stage, opened from the map. */
+.history-banner { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  margin-bottom: 1rem; padding: .7rem 1.1rem; background: #fff8e6; box-shadow: 0 0 0 1px #f5d48a inset; }
+.history-banner p { margin: 0; }
+.workspace.frozen form, .workspace.frozen .actions, .workspace.frozen #rehearsal-approve,
+.workspace.frozen #rehearsal-opening-actions, .workspace.frozen [id$="-retry"] { display: none !important; }

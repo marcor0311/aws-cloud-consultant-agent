@@ -62,18 +62,9 @@
 
     <p class="surface offline" id="offline">Para iniciar un expediente de prueba, ejecuta <code>make dashboard-e2e</code> y abre esta vista en ese servidor.</p>
 
-    <section id="history-view" class="surface chat-panel history-view" aria-labelledby="history-title" hidden>
-      <div class="section-heading">
-        <div class="contact">
-          <span class="avatar" id="history-avatar" aria-hidden="true">A1</span>
-          <div>
-            <h2 id="history-title">Agente 1</h2>
-            <small class="muted">Histórico de la etapa (solo lectura)</small>
-          </div>
-        </div>
-        <button type="button" id="history-close" class="ghost-button">Volver a la vista actual</button>
-      </div>
-      <div id="history-chat" role="log" aria-label="Conversación histórica"></div>
+    <section id="history-view" class="surface history-banner" aria-live="polite" hidden>
+      <p><strong id="history-title">Histórico</strong> <span class="muted">Vista de solo lectura de una etapa entregada</span></p>
+      <button type="button" id="history-close" class="ghost-button">Volver a la vista actual</button>
     </section>
 
     <section id="rehearsal" class="workspace" aria-label="Ensayo de consultoría" hidden>

@@ -795,6 +795,7 @@ class LiveDashboardFlow(DashboardFlow):
         }
         if opening:
             snapshot.update(self._meeting_room(state, snapshot["documents"]))
+            snapshot["archive"]["2"].update(snapshot.pop("opening_archive", None) or {})
         return snapshot
 
     @staticmethod
@@ -914,7 +915,14 @@ class LiveDashboardFlow(DashboardFlow):
         result = self.call(
             self.opening, "consultar_sesion_apertura", sesion_id=d["session"]
         )
-        return {**view, **self._agent_view(case_id, result)}
+        agent = self._agent_view(case_id, result)
+        if agent.get("outcome") == "delivered":
+            # Keep the votes and the opening card so the map can replay stage 2.
+            agent["opening_archive"] = {
+                "board": self._board(d),
+                "confirmation": self._with_architect_name(result.get("summary")),
+            }
+        return {**view, **agent}
 
     def _reopen_with_agent(self, case_id, legacy):
         started = self.call(self.opening, "iniciar_apertura_guiada")

@@ -671,7 +671,7 @@ function showStatus(state, animate = false) {
     if (state.reply) append(agentName(state), state.reply);
   }
   currentState = state;
-  renderMap(state, {animate});
+  if (!frozenStage) renderMap(state, {animate});
   const switcher = Boolean(state.projects);
   byId("case").textContent = !switcher && state.case_id ? `Expediente ${state.case_id.slice(0, 8)}` : "";
   byId("case").title = state.case_id || "";
@@ -750,6 +750,8 @@ function showStatus(state, animate = false) {
   }
   const plan = state.confirmation;
   byId("confirmation").hidden = !plan;
+  document.getElementById("confirmation-title").textContent =
+    state.opening_step === "done" ? "Apertura confirmada" : "Apertura por confirmar";
   if (plan && state.opening_step) {
     renderOpeningPlan(plan);
   } else if (plan) {
@@ -821,6 +823,11 @@ async function refreshLive() {
     const response = await fetch("/rehearsal/state", {cache: "no-store"});
     if (!response.ok || waiting) return;
     const state = await response.json();
+    if (frozenStage) {
+      liveState = state;
+      renderMap(state);
+      return;
+    }
     if (!waiting && JSON.stringify(state) !== JSON.stringify(currentState)) showStatus(state, true);
   } catch {
     byId("live-status").textContent = "Conexión interrumpida. Volviendo a consultar el expediente…";
@@ -1537,46 +1544,79 @@ function renderInsumos(state) {
   }
 }
 
-// History: tapping a finished agent on the map replays its conversation read-only.
-const historyView = document.getElementById("history-view");
-const historyChat = document.getElementById("history-chat");
-const HISTORY_TITLES = {1: "Agente 1: Engagement", 2: "Agente 2: Apertura"};
+// History: a delivered agent on the map reopens its real view, frozen.
+const historyBanner = document.getElementById("history-view");
+const AGENT_TITLES = ["Agente 1: Engagement", "Agente 2: Apertura", "Agente 3: Arquitectura",
+  "Agente 4: FinOps", "Agente 5: Ingeniería", "Agente 6: Informe ejecutivo"];
+let liveState = null;
+let frozenStage = null;
 
-function closeHistory() {
-  historyView.hidden = true;
-  panel.hidden = !currentState;
+// The live state with every later stage removed: the view as that agent left it.
+function stageView(live, stage) {
+  const view = structuredClone(live);
+  if (stage < 6) view.report = null;
+  if (stage < 5) view.engineering = null;
+  if (stage < 4) view.finops = null;
+  if (stage < 3) {
+    const opening = live.archive?.["2"] || {};
+    Object.assign(view, {architecture: null, board: opening.board || null,
+      confirmation: opening.confirmation || null, history: opening.history || view.history});
+  }
+  if (stage < 2) {
+    const prep = live.archive?.["1"] || {};
+    Object.assign(view, {opening_step: null, outcome: null, board: null, confirmation: null,
+      architecture_issue: null, stage: "completed", status: "ready_for_stage_2", preparation: null,
+      history: prep.history || [], documents: prep.documents || [], progress: null});
+  }
+  return view;
 }
 
-function openHistory(agent) {
-  const record = currentState?.archive?.[agent];
-  if (!record) return false;
-  document.getElementById("history-avatar").textContent = `A${agent}`;
-  document.getElementById("history-title").textContent = HISTORY_TITLES[agent];
-  historyChat.replaceChildren();
-  for (const {author, text} of record.history) {
-    const line = element("p", "", "message");
-    line.dataset.author = author;
-    line.append(element("strong", author), document.createTextNode(text));
-    historyChat.append(line);
-  }
-  if (record.documents?.length) {
-    const box = element("div", "", "message attachments");
-    box.dataset.author = HISTORY_TITLES[agent];
-    box.append(element("strong", "Insumos generados"));
-    for (const doc of record.documents) {
-      box.append(documentViewButton(doc.name, record.documents));
-    }
-    historyChat.append(box);
-  }
-  if (!historyChat.children.length) historyChat.append(element("p", "Sin mensajes guardados para esta etapa.", "history-empty"));
-  historyView.hidden = false;
-  panel.hidden = true;
-  historyView.scrollIntoView({behavior: reducedMotion.matches ? "auto" : "smooth", block: "start"});
-  return true;
+function paint(state) {
+  // Same agent before and after, so showStatus keeps the chat we rebuild here.
+  currentState = state;
+  chat.replaceChildren();
+  lastReply = "";
+  attachmentsKey = progressKey = insumosKey = "";
+  delete byId("votes").dataset.key;
+  for (const {author, text} of state.history || []) append(author, text);
+  showStatus(state);
+}
+
+function openStage(stage) {
+  if (!liveState) liveState = currentState;
+  if (!liveState) return;
+  frozenStage = stage;
+  panel.classList.add("frozen");
+  document.getElementById("history-title").textContent = `Histórico: ${AGENT_TITLES[stage - 1]}`;
+  historyBanner.hidden = false;
+  paint(stageView(liveState, stage));
+  renderMap(liveState);
+}
+
+function closeStage() {
+  if (!frozenStage) return;
+  frozenStage = null;
+  panel.classList.remove("frozen");
+  historyBanner.hidden = true;
+  const live = liveState;
+  liveState = null;
+  paint(live);
 }
 
 document.addEventListener("agent-select", ({detail: {index, current}}) => {
-  if (index < current && openHistory(String(index + 1))) return;
-  if (!historyView.hidden) closeHistory();
+  if (index < current) openStage(index + 1);
+  else closeStage();
 });
-document.getElementById("history-close").addEventListener("click", closeHistory);
+document.getElementById("history-close").addEventListener("click", closeStage);
+// Frozen views are read-only: only viewing and downloading files still work.
+panel.addEventListener("click", (event) => {
+  if (!frozenStage) return;
+  const control = event.target.closest("button, input, select, textarea");
+  if (control && !control.matches(".insumo-view, .attachment-action, .ghost-button")) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
+panel.addEventListener("submit", (event) => {
+  if (frozenStage) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);
