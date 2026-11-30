@@ -103,12 +103,12 @@ function showPackage(draft) {
 
 function agentName(state) {
   return ["board", "direction"].includes(state.stage) || state.outcome
-    ? "Agente 2 · Apertura" : "Agente 1 · Engagement";
+    ? "Agente 2: Apertura" : "Agente 1: Engagement";
 }
 
 function activityLabel(state) {
   return state.schedule_model && ["slot", "confirm_slot"].includes(state.stage)
-    ? `Ollama · ${state.schedule_model}` : agentName(state);
+    ? `Ollama (${state.schedule_model})` : agentName(state);
 }
 
 function showBoard(state) {
@@ -178,7 +178,7 @@ function showStatus(state, animate = false) {
   renderRecords(byId("handoffs"), [...latest.values()].map((handoff) => {
     const from = PHASE_NAMES[handoff.from_phase] || handoff.from_phase;
     const to = PHASE_NAMES[handoff.to_phase] || handoff.to_phase;
-    const revision = handoff.revision ? ` · revisión ${handoff.revision}` : "";
+    const revision = handoff.revision ? `, revisión ${handoff.revision}` : "";
     return {
       title: `${from} → ${to}`,
       text: (handoff.accepted_at ? "Acuse registrado" : "Entregado") + revision,
@@ -192,7 +192,7 @@ function showStatus(state, animate = false) {
   assignment.hidden = state.architects.length === 0;
   if (!assignment.hidden) {
     const options = state.architects.map(({login, name}) => {
-      const option = element("option", `${name} · @${login}`);
+      const option = element("option", `${name} (@${login})`);
       option.value = login;
       return option;
     });
@@ -217,7 +217,7 @@ function showStatus(state, animate = false) {
   if (receipt) {
     renderFields(byId("delivery"), [
       ["Arquitecto", receipt.architecture_issue.assignee],
-      ["Issue", `#${receipt.architecture_issue.number} · ${receipt.architecture_issue.title}`],
+      ["Issue", `#${receipt.architecture_issue.number}: ${receipt.architecture_issue.title}`],
       ["Repositorio de prueba", receipt.repository.full_name],
       ["Revisión", receipt.approved_package.revision],
       ["Archivos", receipt.inputs.length],

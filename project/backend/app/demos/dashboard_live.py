@@ -101,7 +101,7 @@ class LiveDashboardFlow(DashboardFlow):
             self.activity(title, status, detail)
 
     def call(self, client, tool, **arguments):
-        title = f"MCP · {tool}"
+        title = f"MCP: {tool}"
         self.trace(title, "running", "Herramientas de agenda")
         try:
             result = super().call(client, tool, **arguments)
@@ -162,7 +162,7 @@ class LiveDashboardFlow(DashboardFlow):
         return result
 
     def _offer(self, text, known_day=None):
-        title = f"Ollama · {self.interpret_schedule.model}"
+        title = f"Ollama ({self.interpret_schedule.model})"
         self.trace(title, "running", "Interpretando el día y la hora propuestos")
         try:
             proposal = self.interpret_schedule(text, known_day)
