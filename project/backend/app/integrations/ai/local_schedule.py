@@ -12,11 +12,29 @@ class AppointmentProposal(BaseModel):
     time: str | None = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
 
 
+# Words that can carry an hour; without one the model must not invent a time.
+HOUR_HINT = re.compile(
+    r"\d|\b(una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|"
+    r"mediod[ií]a|medianoche)\b",
+    re.IGNORECASE,
+)
+
+
 class LocalScheduleInterpreter:
     def __init__(self, client, model):
         if model.lower().endswith((":cloud", "-cloud")):
             raise ValueError("Configura un modelo Ollama local para el dashboard.")
         self.client, self.model = client, model
+
+    def warm_up(self):
+        """Load the model in Ollama so the first chat turn answers quickly."""
+        try:
+            self.client.post(
+                "http://127.0.0.1:11434/api/generate",
+                json={"model": self.model, "keep_alive": "2h"},
+            ).raise_for_status()
+        except httpx.HTTPError:
+            pass
 
     def __call__(self, text, known_day=None):
         if len(text) > 1000:
@@ -27,6 +45,7 @@ class LocalScheduleInterpreter:
                 json={
                     "model": self.model,
                     "stream": False,
+                    "keep_alive": "2h",
                     "think": False,
                     "format": AppointmentProposal.model_json_schema(),
                     "options": {"temperature": 0, "num_predict": 128},
@@ -40,6 +59,7 @@ class LocalScheduleInterpreter:
                                 "'30 de noviembre'. No calcules la fecha. "
                                 "Devuelve la hora en HH:MM de 24 horas, sin redondear. "
                                 "En horario laboral 'a las 2' significa 14:00. "
+                                "'Mediodía' significa 12:00. "
                                 "Si falta la hora, devuelve time=null. Si falta el día, "
                                 "usa el día previo indicado solo si el mensaje aporta una hora. "
                                 "Ante varias alternativas, deja en null el campo ambiguo. "
@@ -62,6 +82,8 @@ class LocalScheduleInterpreter:
             raise ValueError(
                 "No pude interpretar el horario con Ollama local. Comprueba que el modelo esté disponible e inténtalo otra vez."
             ) from error
+        if proposal.time and not HOUR_HINT.search(text):
+            proposal.time = None
         if proposal.time and not re.fullmatch(r"\d{2}:(00|30)", proposal.time):
             raise ValueError(
                 "Las citas empiezan en punto o a la media hora. Propón una hora con minutos 00 o 30."

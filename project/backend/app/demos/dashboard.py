@@ -215,6 +215,7 @@ def live_dashboard(case_id):
         interpreter = LocalScheduleInterpreter(
             client, os.getenv("DASHBOARD_OLLAMA_MODEL", "qwen3:1.7b-q4_K_M")
         )
+        interpreter.warm_up()
         yield dashboard(
             LiveDashboardFlow(
                 runtime, saver, portal, resources, env, interpreter, case_id

@@ -102,6 +102,7 @@ const QUESTIONS = {
 
 const svg = document.getElementById("map");
 const walkthrough = document.getElementById("walkthrough");
+const steps = document.getElementById("walkthrough-steps");
 const toggle = document.getElementById("walkthrough-toggle");
 const task = document.getElementById("human-task");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -193,7 +194,7 @@ function inspect(index) {
   document.getElementById("detail-owner").textContent = agent.owner;
   document.getElementById("detail-review").textContent = agent.review;
   document.getElementById("detail-output").textContent = agent.output;
-  walkthrough.replaceChildren(...agent.steps.map(([label, person]) => {
+  steps.replaceChildren(...agent.steps.map(([label, person]) => {
     const step = document.createElement("li");
     step.textContent = label;
     if (person) {
@@ -208,7 +209,7 @@ function inspect(index) {
 function setWalkthrough(open) {
   walkthrough.hidden = !open;
   toggle.setAttribute("aria-expanded", open);
-  toggle.textContent = open ? "Ocultar recorrido" : "Ver recorrido";
+  toggle.textContent = open ? "Ocultar detalle" : "Ver detalle";
 }
 
 function animateTransfer(route) {
