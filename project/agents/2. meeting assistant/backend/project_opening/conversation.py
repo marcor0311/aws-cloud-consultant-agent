@@ -29,6 +29,7 @@ FAILURES = {
 
 
 class ConversationState(TypedDict, total=False):
+    cloud_budget: dict[str, Any]
     session_id: str
     choices: list[dict[str, Any]]
     case_id: str
@@ -55,6 +56,43 @@ def _yes_no(answer):
 def _ask(question, error=None):
     """Pause for Stuart; a repeated question explains why the last answer failed."""
     return interrupt({**question, "error": error} if error else question)
+
+
+def _usd(text):
+    # Approved inputs write amounts in Spanish: USD 3.000 or USD 3.000,50.
+    return Decimal(text.replace(".", "").replace(",", "."))
+
+
+def cloud_budget_from_text(budget):
+    """Read the AWS consumption from Agent 1's approved budget text, when it states it.
+
+    Packages generated before cloud_budget existed say it in prose, for example
+    "USD 6.000 para consumo AWS (USD 3.000 al mes)". Nothing is inferred beyond it.
+    """
+    if not isinstance(budget, str):
+        return None
+    found = re.search(
+        r"USD\s*([0-9][0-9.,]*)\s*(?:para|de)\s*(?:el\s*)?consumo\s*(?:de\s*)?AWS"
+        r"\s*\(\s*USD\s*([0-9][0-9.,]*)\s*(?:al|por)\s*mes\s*\)",
+        budget,
+        re.IGNORECASE,
+    )
+    if not found:
+        return None
+    total, monthly = _usd(found.group(1)), _usd(found.group(2))
+    if monthly <= 0 or total % monthly:
+        return None
+    alerts = re.search(
+        r"[Aa]lertas? al ([0-9]+)\s*%(?:\s*y\s*(?:al\s*)?([0-9]+)\s*%)?", budget
+    )
+    return {
+        "monthly_usd": str(monthly),
+        "months": int(total / monthly),
+        "alert_thresholds_percent": [int(v) for v in alerts.groups() if v]
+        if alerts
+        else [],
+        "source": found.group(0),
+    }
 
 
 class OpeningConversation:
@@ -223,10 +261,15 @@ class OpeningConversation:
                 # A rejection ends the flow; the Engagement Manager takes over.
                 and not self.repository.direction_decision(case_id)
             ):
+                package = (self.store.get(f"artifact:{case_id}:{revision}") or {}).get(
+                    "package"
+                ) or {}
                 ready.append(
                     {
                         "case_id": case_id,
-                        "project": project["title"],
+                        # The approved package names the project; the registry may
+                        # still hold the calendar placeholder.
+                        "project": package.get("title") or project["title"],
                         "company": project["company"],
                         "revision": revision,
                         "is_fictitious": bool(project["is_fictitious"]),
@@ -347,29 +390,69 @@ class OpeningConversation:
                 pass
             error = f"Indica un número entero entre 1 y {len(choices) + 1}."
 
+    def _approved_cloud_budget(self, case_id):
+        status = self.store.get(f"status:{case_id}") or {}
+        artifact = self.store.get(f"artifact:{case_id}:{status.get('revision')}") or {}
+        package = artifact.get("package") or {}
+        return package.get("cloud_budget") or cloud_budget_from_text(
+            package.get("budget")
+        )
+
+    @staticmethod
+    def _cloud_budget(monthly, months, thresholds=(), source=""):
+        monthly = Decimal(str(monthly)).quantize(Decimal("0.01"))
+        return {
+            "budget_total": str(monthly * months),
+            "cloud_budget": {
+                "monthly_usd": str(monthly),
+                "months": months,
+                "alert_thresholds_percent": list(thresholds),
+                "source": source,
+            },
+        }
+
     def _budget(self, state):
+        """The budget here is AWS consumption: what the AWS invoice will charge."""
+        approved = self._approved_cloud_budget(state["case_id"])
+        if approved and approved.get("monthly_usd") and approved.get("months"):
+            return self._cloud_budget(
+                approved["monthly_usd"],
+                int(approved["months"]),
+                approved.get("alert_thresholds_percent") or (),
+                approved.get("source", ""),
+            )
         error = None
         while True:
             answer = _ask(
                 {
                     "field": "budget",
-                    "question": "¿Cuál es el presupuesto total aprobado? Indica el monto en USD.",
+                    "question": "¿Cuál es el presupuesto de operación en nube (consumo de AWS "
+                    "que cobrará la factura)? Indica el monto mensual en USD y los meses; "
+                    "por ejemplo 3000 x 2.",
                 },
                 error,
             )
-            text = re.sub(r"(?i)usd|\$|,|\s", "", str(answer))
+            match = re.fullmatch(
+                r"(?i)\s*(?:usd|\$)?\s*([0-9][0-9.,]*)\s*(?:usd)?\s*(?:/\s*mes)?\s*"
+                r"(?:x|por|×)\s*([0-9]+)\s*(?:meses?)?\s*",
+                str(answer),
+            )
             try:
-                amount = Decimal(text)
+                monthly = Decimal(match.group(1).replace(",", "")) if match else None
+                months = int(match.group(2)) if match else 0
                 if (
-                    amount.is_finite()
-                    and amount > 0
-                    and amount.as_tuple().exponent >= -2
-                    and amount < Decimal("1e12")
+                    monthly is not None
+                    and monthly.is_finite()
+                    and monthly > 0
+                    and monthly.as_tuple().exponent >= -2
+                    and 0 < months <= 60
                 ):
-                    return {"budget_total": str(amount.quantize(Decimal("0.01")))}
+                    return self._cloud_budget(
+                        monthly, months, source="Confirmado por Stuart"
+                    )
             except (InvalidOperation, ValueError):
                 pass
-            error = "Indica un monto positivo en USD, con dos decimales como máximo; por ejemplo 180000 o 180,000.50."
+            error = "Indica el consumo mensual de AWS en USD y los meses; por ejemplo 3000 x 2."
 
     def _architect(self, state):
         error = None
@@ -413,6 +496,7 @@ class OpeningConversation:
                 "approved": True,
                 "queue_position": state["queue_position"],
                 "budget_usd": state["budget_total"],
+                "cloud_budget": state.get("cloud_budget"),
                 "architect": state["architect"],
                 "repository_template": OpeningRequest.model_fields[
                     "template_repository"
@@ -521,18 +605,7 @@ class OpeningConversation:
             "queue_position": state["queue_position"],
             "architect": state["architect"],
             "issue_assignee": state["architect"],
-            "budget": {
-                "currency": "USD",
-                "total": str(amount),
-                "accepted": True,
-                "lines": [
-                    {
-                        "name": "Presupuesto aprobado por dirección",
-                        "amount": str(amount),
-                    }
-                ],
-                "conditions": "Monto total aprobado por dirección y confirmado por Stuart en el chat MCP.",
-            },
+            "budget": self._budget_request(state, amount),
             "work": {
                 "context": package["summary"],
                 "scope": "\n".join(needs + requirements) or package["summary"],
@@ -576,6 +649,34 @@ class OpeningConversation:
             },
         )
         return {"status": result["status"], "result": result}
+
+    @staticmethod
+    def _budget_request(state, amount):
+        cloud = state.get("cloud_budget")
+        if not cloud:
+            return {
+                "currency": "USD",
+                "total": str(amount),
+                "accepted": True,
+                "lines": [{"name": "Consumo AWS aprobado", "amount": str(amount)}],
+                "conditions": "Presupuesto de operación en nube confirmado por Stuart en el chat MCP.",
+            }
+        monthly, months = cloud["monthly_usd"], cloud["months"]
+        alerts = ", ".join(f"{value} %" for value in cloud["alert_thresholds_percent"])
+        return {
+            "currency": "USD",
+            "total": str(amount),
+            "accepted": True,
+            "lines": [
+                {"name": f"Consumo AWS mes {month}", "amount": monthly}
+                for month in range(1, months + 1)
+            ],
+            "conditions": (
+                f"Presupuesto de operación en nube: consumo de AWS facturado de hasta USD "
+                f"{monthly} por mes durante {months} meses. Alertas al {alerts} del límite "
+                f"mensual. Fuente: {cloud.get('source') or 'insumos aprobados'}."
+            ),
+        }
 
     def _plan_changed(self, reason):
         # Nothing was written: the next step recomputes and asks again.

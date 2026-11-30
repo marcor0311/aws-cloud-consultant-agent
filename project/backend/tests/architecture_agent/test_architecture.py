@@ -156,15 +156,24 @@ def test_contract_rejects_unknown_dependencies_and_false_baseline_status(proposa
     with pytest.raises(ValueError, match="dependencias"):
         ArchitecturePackage.model_validate(invalid)
 
+    catalog = BaselineCatalog(BASELINES)
     package = ArchitecturePackage.model_validate(proposal)
+    catalog.validate(package.baselines)
     package.baselines[0].approval_status = "approved"
     with pytest.raises(ValueError, match="no coincide"):
-        BaselineCatalog(BASELINES).validate(package.baselines)
+        catalog.validate(package.baselines)
+
+    s3 = next(module for module in catalog.modules() if module["module_id"] == "s3")
+    if s3["production_approval"] == "approved":
+        package.baselines[0].commit = s3["approved_commit"]
+        catalog.validate(package.baselines)
+        package.baselines[0].approval_status = "draft"
+        catalog.validate(package.baselines)
 
     package = ArchitecturePackage.model_validate(proposal)
     package.baselines[0].commit = "0" * 40
     with pytest.raises(ValueError, match="commit baseline"):
-        BaselineCatalog(BASELINES).validate(package.baselines)
+        catalog.validate(package.baselines)
 
 
 def test_contract_rejects_circular_deployment_dependencies(proposal):

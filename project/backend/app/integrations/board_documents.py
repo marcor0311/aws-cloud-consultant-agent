@@ -6,6 +6,13 @@ from zoneinfo import ZoneInfo
 
 from app.project_opening.board import certificate_for
 
+DASHBOARD_BOARD_MEMBERS = {
+    "chair": "Presidencia",
+    "finance": "Finanzas",
+    "operations": "Operaciones",
+    "technology": "Tecnología",
+}
+
 
 def local_date(value):
     return (
@@ -17,6 +24,40 @@ def local_date(value):
 
 def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def dashboard_board_document(record, direction):
+    """Render the recorded dashboard votes bound to this guided opening."""
+    approval = record.get("board_approval") or record.get("approval_certificate") or {}
+    session = direction.get("session")
+    votes = direction.get("votes", {})
+    case_id = record["case_id"]
+    if (
+        approval.get("kind") != "direction_decision"
+        or direction.get("case_id") != case_id
+        or not session
+        or not approval.get("reference", "").endswith(" " + session)
+        or votes != dict.fromkeys(DASHBOARD_BOARD_MEMBERS, "approve")
+    ):
+        return None
+
+    lines = [
+        "# Acta de votación de junta directiva",
+        "",
+        f"**Proyecto:** {record['title']}",
+        f"**Expediente:** `{case_id}`",
+        f"**Resultado:** Aprobado por unanimidad ({len(votes)}/{len(DASHBOARD_BOARD_MEMBERS)} votos a favor)",
+        "",
+        "| Cargo | Voto registrado |",
+        "| --- | --- |",
+        *(f"| {name} | A favor |" for name in DASHBOARD_BOARD_MEMBERS.values()),
+        "",
+        "**Fuente:** Votación registrada por cargo en el dashboard de operación.",
+        f"**SHA-256 de la apertura vinculada:** `{record['request_sha256']}`",
+    ]
+    if record.get("is_fictitious"):
+        lines[2:2] = ["**Votación de un expediente ficticio.**", ""]
+    return f"docs/02-board/acta-junta-{case_id}.md", ("\n".join(lines) + "\n").encode()
 
 
 def board_documents(certificate):

@@ -121,6 +121,7 @@ architects = Table(
     Column("active", Integer, nullable=False, default=1),
 )
 
+
 class WorkflowStore:
     def __init__(self, url: str, clock=time.time):
         self.clock = clock

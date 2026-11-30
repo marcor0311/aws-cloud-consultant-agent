@@ -4,10 +4,12 @@ import base64
 import hashlib
 import json
 from contextlib import contextmanager, nullcontext
+from pathlib import Path
 from threading import RLock
 
 from app.architecture.corrections import FinOpsCorrectionRequest
-from app.architecture.diagram_renderer import AwsDacRenderer
+from app.architecture.diagram_layout import arrange_saved_awsdac
+from app.architecture.diagram_renderer import ROUTING_VERSION, AwsDacRenderer
 from app.architecture.github_delivery import (
     GitHubApprovalReceipt,
     GitHubFinOpsIssueReceipt,
@@ -31,12 +33,14 @@ class ArchitectureService:
         project_repository=None,
         diagram_renderer=None,
         github_required=False,
+        require_baseline_topology=False,
     ):
         self.graph, self.catalog, self.store = graph, catalog, store
         self.process, self.architect_id = process, architect_id
         self.project_repository = project_repository or ProjectRepositoryBridge()
         self.diagram_renderer = diagram_renderer or AwsDacRenderer()
         self.github_required = github_required
+        self.require_baseline_topology = require_baseline_topology
         self.project_contexts = {}
         self.lock = RLock()
 
@@ -77,21 +81,152 @@ class ArchitectureService:
         return {"state": snapshot.state, "pending": snapshot.pending}
 
     def catalog_modules(self):
-        return self.catalog.modules()
+        return self.catalog.modules(include_resource_types=True)
+
+    def _validate_package_baselines(self, package):
+        if self.require_baseline_topology and package.schema_version != "1.2":
+            raise ValueError(
+                "La arquitectura operativa requiere el contrato 1.2 con topología."
+            )
+        if package.topology is not None and package.missing_baselines:
+            raise ValueError(
+                "La arquitectura solo puede usar módulos baseline del catálogo. "
+                "Registra los requisitos sin cobertura en open_questions. "
+                "Módulos faltantes declarados: "
+                + ", ".join(sorted(package.missing_baselines))
+                + "."
+            )
+        self.catalog.validate(package.baselines, topology=package.topology)
+
+    def _render_revision_diagram(self, case_id, revision, digest, source):
+        if not source:
+            return None
+        source = arrange_saved_awsdac(source)
+        if not self.store:
+            return self.diagram_renderer.render_bytes(source)
+        source_digest = hashlib.sha256(source.encode()).hexdigest()
+        key = f"architecture-diagram:{case_id}:{revision}:{digest}:{source_digest}:{ROUTING_VERSION}"
+        saved = self.store.get(key)
+        if saved:
+            return base64.b64decode(saved["png_base64"], validate=True)
+        with self.store.lock(key):
+            saved = self.store.get(key)
+            if saved:
+                return base64.b64decode(saved["png_base64"], validate=True)
+            png = self.diagram_renderer.render_bytes(source)
+            self.store.put(
+                key,
+                "architecture_diagram",
+                {"png_base64": base64.b64encode(png).decode("ascii")},
+            )
+            return png
+
+    def revision_diagram(self, case_id, revision):
+        if not self.store:
+            return None
+        artifact = self.store.get(f"architecture-artifact:{case_id}:{revision}")
+        if not artifact:
+            return None
+        return self._render_revision_diagram(
+            case_id,
+            revision,
+            artifact["artifact_sha256"],
+            artifact["documents"].get("architecture.aws-dac.yaml"),
+        )
+
+    def _publication_documents(self, state):
+        documents = dict(state["documents"])
+        if state["package"].get("schema_version") == "1.2":
+            source = documents.get("architecture.aws-dac.yaml")
+            if not source:
+                raise ValueError("La revisión 1.2 no contiene el YAML de diagrama.")
+            arranged = arrange_saved_awsdac(source)
+            published = self._published_diagram(state, source, arranged)
+            documents["architecture.aws-dac.yaml"], documents["architecture.png"] = (
+                published
+                or (
+                    arranged,
+                    self._render_revision_diagram(
+                        state["case_id"],
+                        state["revision"],
+                        state["artifact_sha256"],
+                        arranged,
+                    ),
+                )
+            )
+        return documents
+
+    def _published_diagram(self, state, original, arranged):
+        if not self.store:
+            return None
+        key = f"{state['case_id']}:{state['revision']}"
+        local = self.store.get(f"architecture-publication:{key}") or {}
+        github = self.store.get(f"architecture-github-plan:{key}") or {}
+        allowed = {
+            hashlib.sha256(source.encode()).hexdigest(): source
+            for source in (original, arranged)
+        }
+        for files in (local.get("files", []), github.get("plan", {}).get("files", [])):
+            by_name = {item["path"].split("/")[-1]: item for item in files}
+            png_file, yaml_file = (
+                by_name.get("architecture.png"),
+                by_name.get("architecture.aws-dac.yaml"),
+            )
+            if not png_file or not yaml_file:
+                continue
+            if (
+                yaml_file.get("encoding") == "utf-8"
+                and png_file.get("encoding") == "base64"
+            ):
+                source = yaml_file["content"]
+                png = base64.b64decode(png_file["content"], validate=True)
+                if (
+                    hashlib.sha256(source.encode()).hexdigest() == yaml_file["sha256"]
+                    and hashlib.sha256(png).hexdigest() == png_file["sha256"]
+                ):
+                    return source, png
+            if local.get("path"):
+                folder = Path(local["path"])
+                try:
+                    raw = (folder / "architecture.aws-dac.yaml").read_bytes()
+                    png = (folder / "architecture.png").read_bytes()
+                except OSError:
+                    pass
+                else:
+                    if (
+                        hashlib.sha256(raw).hexdigest() == yaml_file["sha256"]
+                        and hashlib.sha256(png).hexdigest() == png_file["sha256"]
+                    ):
+                        return raw.decode("utf-8"), png
+            source = allowed.get(yaml_file["sha256"])
+            if source is None:
+                continue
+            cache = f"architecture-diagram:{key}:{state['artifact_sha256']}"
+            for suffix in (f":{yaml_file['sha256']}", ":grouped", ""):
+                saved = self.store.get(cache + suffix)
+                if saved:
+                    png = base64.b64decode(saved["png_base64"], validate=True)
+                    if hashlib.sha256(png).hexdigest() == png_file["sha256"]:
+                        return source, png
+        return None
 
     def read_project_handoff(self, handoff):
         context = self.project_repository.read(handoff)
         key = f"architecture-project-context:{context['case_id']}"
         previous = self.store.get(key) if self.store else self.project_contexts.get(key)
-        if previous and previous != context:
-            raise ValueError(
-                "El expediente ya tiene otra entrega aprobada del agente 2."
-            )
-        if not previous:
-            if self.store:
-                self.store.put(key, "architecture_project_context", context)
-            else:
-                self.project_contexts[key] = context
+        if previous:
+            fields = context.keys()
+            if context.get("contract_version") == "1.3":
+                fields = fields - {"input_status", "documents"}
+            if any(previous.get(name) != context[name] for name in fields):
+                raise ValueError(
+                    "El expediente ya tiene otra entrega aprobada del agente 2."
+                )
+            return previous
+        if self.store:
+            self.store.put(key, "architecture_project_context", context)
+        else:
+            self.project_contexts[key] = context
         return context
 
     def _project_context(self, case_id):
@@ -146,12 +281,7 @@ class ArchitectureService:
         context = self.store.get(key) if self.store else self.project_contexts.get(key)
         if not context:
             raise ValueError("El expediente no tiene una entrega de proyecto validada.")
-        documents = dict(state["documents"])
-        if state["package"].get("schema_version") == "1.2":
-            source = documents.get("architecture.aws-dac.yaml")
-            if not source:
-                raise ValueError("La revisión 1.2 no contiene el YAML de diagrama.")
-            documents["architecture.png"] = self.diagram_renderer.render_bytes(source)
+        documents = self._publication_documents(state)
         result = self.project_repository.publish(
             context["repository_path"], state["revision"], documents
         )
@@ -301,12 +431,7 @@ class ArchitectureService:
         if not context:
             raise ValueError("Falta la entrega validada del repositorio del proyecto.")
         revision = state["revision"]
-        documents = dict(state["documents"])
-        if state["package"].get("schema_version") == "1.2":
-            source = documents.get("architecture.aws-dac.yaml")
-            if not source:
-                raise ValueError("La revisión 1.2 no contiene el YAML de diagrama.")
-            documents["architecture.png"] = self.diagram_renderer.render_bytes(source)
+        documents = self._publication_documents(state)
         manifest = {
             "contract_version": "1.0",
             "revision": revision,
@@ -643,6 +768,11 @@ class ArchitectureService:
                     raise ValueError(
                         "El proceso no está esperando el diseño de arquitectura."
                     )
+            self._validate_package_baselines(validated)
+            if validated.topology:
+                self._render_revision_diagram(
+                    case_id, 1, fingerprint, validated.topology.awsdac_yaml()
+                )
             self.graph.start(
                 self.thread_id(case_id),
                 {
@@ -680,14 +810,21 @@ class ArchitectureService:
                 or state["revision"] != revision
             ):
                 raise ValueError("La revisión no está esperando correcciones.")
-            self.catalog.validate(validated.baselines)
+            self._validate_package_baselines(validated)
             new_revision = revision + 1
             digest = self.digest(payload)
+            documents = validated.artifacts()
+            self._render_revision_diagram(
+                case_id,
+                new_revision,
+                digest,
+                documents.get("architecture.aws-dac.yaml"),
+            )
             self.graph.update(
                 self.thread_id(case_id),
                 {
                     "package": payload,
-                    "documents": validated.artifacts(),
+                    "documents": documents,
                     "revision": new_revision,
                     "parent_revision": revision,
                     "status": "awaiting_review",
@@ -801,15 +938,22 @@ class ArchitectureService:
                 raise ValueError(
                     "La corrección debe modificar la revisión arquitectónica."
                 )
-            self.catalog.validate(validated.baselines)
+            self._validate_package_baselines(validated)
             source_revision = state["revision"]
             new_revision = source_revision + 1
             digest = payload_hash
+            documents = validated.artifacts()
+            self._render_revision_diagram(
+                case_id,
+                new_revision,
+                digest,
+                documents.get("architecture.aws-dac.yaml"),
+            )
             self.graph.update(
                 self.thread_id(case_id),
                 {
                     "package": payload,
-                    "documents": validated.artifacts(),
+                    "documents": documents,
                     "revision": new_revision,
                     "parent_revision": source_revision,
                     "status": "awaiting_review",
@@ -853,6 +997,12 @@ class ArchitectureService:
                 or state["artifact_sha256"] != artifact_sha256
             ):
                 raise ValueError("Aprobar únicamente la revisión pendiente exacta.")
+            if decision == "approve" and (
+                self.require_baseline_topology or state["package"].get("topology")
+            ):
+                self._validate_package_baselines(
+                    ArchitecturePackage.model_validate(state["package"])
+                )
             self.graph.resume(
                 self.thread_id(case_id),
                 {"decision": decision, "feedback": feedback},
@@ -911,6 +1061,12 @@ class ArchitectureService:
             ):
                 raise ValueError(
                     "Decidir únicamente sobre la revisión pendiente exacta."
+                )
+            if decision.decision == "approve" and (
+                self.require_baseline_topology or state["package"].get("topology")
+            ):
+                self._validate_package_baselines(
+                    ArchitecturePackage.model_validate(state["package"])
                 )
             self.graph.resume(self.thread_id(case_id), payload)
             self._sync(case_id)

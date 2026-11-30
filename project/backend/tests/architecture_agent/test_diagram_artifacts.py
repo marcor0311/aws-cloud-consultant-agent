@@ -103,11 +103,8 @@ def test_topology_generates_mermaid_awsdac_manifests_and_policy(proposal):
     )
     diagram = yaml.safe_load(artifacts["architecture.aws-dac.yaml"])["Diagram"]
     assert diagram["DefinitionFiles"][0]["Url"] == AWSDAC_DEFINITION_URL
-    assert set(diagram["Resources"]) == {
-        "Canvas",
-        "documents",
-        "documents-key",
-    }
+    assert diagram["Resources"]["documents"]["Type"] == "AWS::S3::Bucket"
+    assert diagram["Resources"]["documents-key"]["Type"] == "AWS::KMS"
     assert diagram["Links"][0]["LineStyle"] == "dashed"
     resources = yaml.safe_load(artifacts["resources.yaml"])["resources"]
     assert resources[0] == {
@@ -216,6 +213,8 @@ def test_awsdac_renderer_rejects_another_version(tmp_path, monkeypatch):
 def test_real_pinned_awsdac_renders_generated_architecture(proposal):
     package = ArchitecturePackage.model_validate(architecture_1_2(proposal))
     source = package.artifacts()["architecture.aws-dac.yaml"]
-    image = AwsDacRenderer().render_bytes(source)
+    renderer = AwsDacRenderer()
+    image = renderer.render_bytes(source)
     assert image.startswith(b"\x89PNG\r\n\x1a\n")
     assert len(image) > 1024
+    assert renderer.render_bytes(source) == image

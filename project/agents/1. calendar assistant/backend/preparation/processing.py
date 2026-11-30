@@ -79,8 +79,22 @@ PROCESSOR_INSTRUCTIONS = (
     "solo para aclarar supuestos. Evita viñetas y continuaciones. Conserva todas las cifras "
     "de la ficha exactamente, aunque la presentación seleccione las decisivas. Distingue "
     "estimaciones, metas, compromisos y resultados medidos. Mantén presentation como "
-    "lista vacía cuando entregues el nuevo deck estructurado."
+    "lista vacía cuando entregues el nuevo deck estructurado. "
+    "En cloud_budget registra solo el consumo de AWS aprobado por el cliente, es decir lo que "
+    "cobrará la factura de AWS: monto mensual en USD, número de meses de operación y umbrales "
+    "de alerta en porcentaje. No incluyas implementación, programación, soporte ni comisiones. "
+    "En source cita literalmente la frase de la transcripción. Si la transcripción no fija ese "
+    "monto, deja cloud_budget en null."
 )
+
+
+class CloudBudget(OutputModel):
+    """AWS consumption the client approved: what the AWS invoice will charge."""
+
+    monthly_usd: float
+    months: int
+    alert_thresholds_percent: list[int]
+    source: str
 
 
 class ProcessedMeeting(OutputModel):
@@ -98,6 +112,7 @@ class ProcessedMeeting(OutputModel):
     decisions: list[str]
     presentation: list[Slide]
     editorial: EditorialPackage | None = None
+    cloud_budget: CloudBudget | None = None
 
     @classmethod
     def generation_schema(cls):

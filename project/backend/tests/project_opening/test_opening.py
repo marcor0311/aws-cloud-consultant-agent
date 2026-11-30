@@ -805,9 +805,20 @@ def test_guided_mcp_opens_approved_preparation_from_postgres_records(tmp_path, s
         session_id = started["session_id"]
         assert answer(source["case_id"])["field"] == "approved"
         assert answer("sí")["field"] == "queue_position"
+        store.put(
+            f"direction:{source['case_id']}",
+            "direction",
+            {
+                "case_id": source["case_id"],
+                "session": session_id,
+                "votes": dict.fromkeys(
+                    ("chair", "finance", "operations", "technology"), "approve"
+                ),
+            },
+        )
         assert answer("1")["field"] == "budget"
         assert answer("mucho")["field"] == "budget"
-        assert answer("180000")["field"] == "architect"
+        assert answer("15000 x 12")["field"] == "architect"
         assert "No encontré" in answer("ArquitectoInexistente")["error"]
         confirmation = answer("@hiddenshadow77uc")
         assert confirmation["field"] == "confirm_creation"
@@ -887,6 +898,11 @@ def test_guided_mcp_opens_approved_preparation_from_postgres_records(tmp_path, s
         assert opening["budget"]["total"] == "180000.00"
         assert opening["architect"] == "HiddenShadow77UC"
         assert opening["issue"]["assignee"] == "HiddenShadow77UC"
+        minutes = github.published[
+            f"docs/02-board/acta-junta-{source['case_id']}.md"
+        ].decode()
+        assert "4/4 votos a favor" in minutes
+        assert minutes.count("| A favor |") == 4
         published_inputs = {
             path: data
             for path, data in github.published.items()

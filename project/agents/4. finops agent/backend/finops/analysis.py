@@ -57,7 +57,7 @@ class CoverageSummary(FinOpsModel):
     resource_coverage_percent: Decimal = Field(
         ge=0, le=100, max_digits=7, decimal_places=2
     )
-    expected_dimensions: int = Field(ge=1)
+    expected_dimensions: int = Field(ge=0)
     verified_dimensions: int = Field(ge=0)
     dimension_coverage_percent: Decimal = Field(
         ge=0, le=100, max_digits=7, decimal_places=2
@@ -114,7 +114,9 @@ class ScenarioAnalysis(FinOpsModel):
     @model_validator(mode="after")
     def status_matches_evidence(self):
         if self.status == "evaluated" and (
-            self.monthly_cost is None or not self.evidence_ids or self.blocking_reasons
+            self.monthly_cost is None
+            or (self.monthly_cost != 0 and not self.evidence_ids)
+            or self.blocking_reasons
         ):
             raise ValueError("Un escenario evaluado requiere evidencia completa.")
         if self.status != "evaluated" and not self.blocking_reasons:
@@ -163,8 +165,6 @@ class FinOpsEconomicAnalyzer:
         evidences = [
             PricingCalculatorEvidence.model_validate(item) for item in evidence_payloads
         ]
-        if not evidences:
-            raise ValueError("El análisis requiere al menos una evidencia de precios.")
         self._validate_evidence_identity(intake, evidences)
 
         contract = intake.handoff.economic_contract
@@ -179,9 +179,9 @@ class FinOpsEconomicAnalyzer:
 
         verified = [item for item in evidences if item.status == "verified"]
         currencies = {item.currency for item in verified}
-        if len(currencies) != 1 or None in currencies:
+        if len(currencies) > 1 or None in currencies:
             raise ValueError("Los subtotales requieren una única moneda verificada.")
-        currency = currencies.pop()
+        currency = currencies.pop() if currencies else "USD"
         monthly = money(sum((item.monthly_cost for item in verified), Decimal("0")))
         annual = money(monthly * Decimal("12"))
         breakdown = self._breakdown(verified, monthly)
@@ -263,7 +263,13 @@ class FinOpsEconomicAnalyzer:
     @staticmethod
     def _coverage(expected, verified):
         verified_by_resource = {item.resource_id: item for item in verified}
-        pending_resources = sorted(set(expected) - set(verified_by_resource))
+        no_direct_charge = {
+            resource_id
+            for resource_id, item in expected.items()
+            if getattr(item, "service_type", None) == "iam" and not item.dimensions
+        }
+        covered_resources = set(verified_by_resource) | no_direct_charge
+        pending_resources = sorted(set(expected) - covered_resources)
         expected_dimensions = {
             f"{resource_id}:{dimension.dimension_id}"
             for resource_id, pricing_input in expected.items()
@@ -279,14 +285,18 @@ class FinOpsEconomicAnalyzer:
         dimension_count = len(expected_dimensions)
         return CoverageSummary(
             expected_resources=resource_count,
-            verified_resources=len(verified_by_resource),
+            verified_resources=len(covered_resources),
             resource_coverage_percent=percent(
-                Decimal(len(verified_by_resource)) / resource_count * Decimal("100")
+                Decimal(len(covered_resources)) / resource_count * Decimal("100")
             ),
             expected_dimensions=dimension_count,
             verified_dimensions=len(verified_dimensions),
-            dimension_coverage_percent=percent(
-                Decimal(len(verified_dimensions)) / dimension_count * Decimal("100")
+            dimension_coverage_percent=(
+                percent(
+                    Decimal(len(verified_dimensions)) / dimension_count * Decimal("100")
+                )
+                if dimension_count
+                else Decimal("100")
             ),
             pending_resources=pending_resources,
             pending_dimensions=pending_dimensions,

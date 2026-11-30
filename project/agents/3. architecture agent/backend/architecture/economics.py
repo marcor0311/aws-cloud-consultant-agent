@@ -316,6 +316,41 @@ class CloudWatchLogsPricingInput(PricingInputBase):
     dimensions: list[CloudWatchLogsUsageDimension] = Field(min_length=1, max_length=50)
 
 
+class BaselineUsageDimension(UsageDimension):
+    metric: str = Field(pattern=r"^[a-z][a-z0-9.-]{1,98}$")
+    unit: str = Field(min_length=1, max_length=100)
+    pricing_attributes: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+class BaselinePricingInput(PricingInputBase):
+    """Usage for catalog services without a specialized consumption model."""
+
+    service_type: Literal[
+        "alb",
+        "cloudfront",
+        "cognito",
+        "ecr",
+        "ecs_fargate",
+        "eks",
+        "eventbridge",
+        "rds_postgres",
+        "sns",
+        "sqs",
+        "step_functions",
+        "vpc",
+    ]
+    aws_service: str = Field(min_length=1, max_length=120)
+    service_code: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9-]{1,79}$")
+    dimensions: list[BaselineUsageDimension] = Field(min_length=1, max_length=50)
+
+
+class IamPricingInput(PricingInputBase):
+    service_type: Literal["iam"]
+    aws_service: Literal["AWS IAM", "AWS Identity and Access Management"]
+    service_code: Literal["AWSIAM"]
+    dimensions: list[BaselineUsageDimension] = Field(default_factory=list, max_length=0)
+
+
 PricingInputV1_1 = Annotated[
     Union[
         S3PricingInput,
@@ -324,6 +359,8 @@ PricingInputV1_1 = Annotated[
         LambdaPricingInput,
         KmsPricingInput,
         CloudWatchLogsPricingInput,
+        BaselinePricingInput,
+        IamPricingInput,
     ],
     Field(discriminator="service_type"),
 ]

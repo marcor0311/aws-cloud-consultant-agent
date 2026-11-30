@@ -251,7 +251,10 @@ class RecordedEngineeringSource:
             or manifest["authorization_id"] != handoff.authorization_id
             or manifest["files"]
             != [
-                {"path": f.path.rsplit("/", 1)[-1], "sha256": f.sha256}
+                {
+                    "path": f.path.removeprefix(f"{finops_prefix}/"),
+                    "sha256": f.sha256,
+                }
                 for f in finops_plan.files
                 if f.path != handoff.manifest_path
             ]

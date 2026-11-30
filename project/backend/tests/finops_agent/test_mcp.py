@@ -169,7 +169,7 @@ def test_finops_service_persists_partial_flow_decisions_and_correction(tmp_path)
     received = service.receive_handoff("block-c-s3", handoff)
     assert received["duplicate"] is False
     assert service.receive_handoff("block-c-s3", handoff)["duplicate"] is True
-    assert service.prepare_calculator("block-c-s3", 1)["plan"]["status"] == "partial"
+    assert service.prepare_calculator("block-c-s3", 1)["plan"]["status"] == "ready"
     evidence = json.loads(EVIDENCE.read_text("utf-8"))
     assert service.register_evidence("block-c-s3", 1, evidence)["duplicate"] is False
     assert service.register_evidence("block-c-s3", 1, evidence)["duplicate"] is True
@@ -265,6 +265,7 @@ def test_dedicated_finops_server_exposes_only_finops_tools(tmp_path):
             "finalizar_trabajo_finops",
             "consultar_metricas_finops",
             "consultar_historial_finops",
+            "registrar_decision_analista",
         }
     finally:
         store.engine.dispose()
@@ -282,7 +283,7 @@ def test_finops_validates_issue_and_prepares_real_estimate_operation(tmp_path):
         assert operation["status"] == "awaiting_codex_execution"
         assert operation["calculator_url"] == "https://calculator.aws/"
         assert operation["may_mark_verified"] is False
-        assert operation["plan"]["status"] == "partial"
+        assert operation["plan"]["status"] == "ready"
 
         altered = {**snapshot, "architecture_sha256": "c" * 64}
         with pytest.raises(ValueError, match="no coincide"):
@@ -456,14 +457,8 @@ def test_finops_blocks_cost_pr_while_evaluation_is_partial(tmp_path):
 def test_finops_delivers_merged_costs_to_engineering_and_measures_work(
     tmp_path, monkeypatch
 ):
-    # A complete S3-only fixture exercises the actual publication generators. No
-    # calculator, GitHub, model, Terraform or emulator is called by this journey.
+    # Synthetic KMS export and saved S3 evidence exercise the local cost delivery.
     payload = architecture_handoff()["architecture"]
-    payload["resources"] = [{**payload["resources"][0], "dependencies": []}]
-    payload["cost_assumptions"] = payload["cost_assumptions"][:1]
-    payload["economic_contract"]["pricing_inputs"] = payload["economic_contract"][
-        "pricing_inputs"
-    ][:1]
     payload["missing_baselines"] = []
     payload["open_questions"] = []
     package = ArchitecturePackage.model_validate(payload)
@@ -611,6 +606,53 @@ def test_finops_delivers_merged_costs_to_engineering_and_measures_work(
             evidence["parameters"],
         )
         service.register_evidence(case, 1, evidence)
+        kms = package.economic_contract.pricing_inputs[1]
+        region = "US East (N. Virginia)"
+        fields = [
+            {
+                "dimension_id": dimension.dimension_id,
+                "service_row": 0,
+                "service_name": "AWS Key Management Service",
+                "property_name": dimension.metric,
+                "display_template": "{quantity}",
+            }
+            for dimension in kms.dimensions
+        ]
+        kms_url = "https://calculator.aws/#/estimate?id=" + "b" * 40
+        imported = service.generate_aws_estimate(
+            case,
+            1,
+            aws_export={
+                "resource_id": kms.resource_id,
+                "export_json": json.dumps(
+                    {
+                        "Metadata": {"Currency": "USD", "Share Url": kms_url},
+                        "Total Cost": {"monthly": "1.00"},
+                        "Groups": {
+                            "Services": [
+                                {
+                                    "Service Name": "AWS Key Management Service",
+                                    "Region": region,
+                                    "Service Cost": {"monthly": "1.00"},
+                                    "Properties": {
+                                        dimension.metric: format(
+                                            dimension.quantity.normalize(), "f"
+                                        )
+                                        for dimension in kms.dimensions
+                                    },
+                                }
+                            ]
+                        },
+                    }
+                ),
+                "backup_format": "csv",
+                "backup_base64": "TmFtZSxNb250aGx5CktNUywxLjAwCg==",
+                "region_display": region,
+                "executed_at": now,
+                "fields": fields,
+            },
+        )
+        assert imported["status"] == "verified"
         analysis = service.run_analysis(case, 1)
         assert analysis["analysis"]["coverage"]["complete"]
         service.generate_workbook(case, 1)
@@ -644,6 +686,11 @@ def test_finops_delivers_merged_costs_to_engineering_and_measures_work(
         publication = service.prepare_github_publication(
             case, 1, decision["decision_id"]
         )
+        assert any(
+            file["path"].endswith("/documents-key/estimate.csv")
+            for file in publication["plan"]["files"]
+        )
+        assert kms_url in publication["plan"]["pull_request_body"]
         service.register_github_pull_request(
             case,
             1,
@@ -962,3 +1009,30 @@ def test_real_stdio_protocol_generates_workbook_and_comment(tmp_path):
     assert (tmp_path / "mcp-data" / "artifacts" / relative).is_file()
     assert comment.is_error is False
     assert comment.structured_content["comment"]["publication_status"] == "draft"
+
+
+def test_dashboard_reads_deliverables_and_records_analyst_decision(tmp_path):
+    _, store, service, handoff = service_at(tmp_path)
+    try:
+        service.receive_handoff("block-c-s3", handoff)
+        assert service.documents("block-c-s3", 1) == {}
+        service.prepare_calculator("block-c-s3", 1)
+        service.register_evidence(
+            "block-c-s3", 1, json.loads(EVIDENCE.read_text("utf-8"))
+        )
+        service.run_analysis("block-c-s3", 1)
+        service.generate_workbook("block-c-s3", 1)
+
+        names = set(service.documents("block-c-s3", 1))
+        assert {"calculator-plan.json", "analysis.json", "forecast.xlsx"} <= names
+        assert any(name.startswith("evidence/") for name in names)
+
+        # A partial evaluation can only go back to Architecture.
+        with pytest.raises(ValueError, match="incompleta"):
+            service.analyst_decision("block-c-s3", 1, True, "finops-analyst")
+        assert service.current_decision("block-c-s3", 1) is None
+        returned = service.analyst_decision("block-c-s3", 1, False, "finops-analyst")
+        assert returned["decision"]["decision"] == "architecture_correction_required"
+        assert service.current_decision("block-c-s3", 1) == returned["decision"]
+    finally:
+        store.engine.dispose()

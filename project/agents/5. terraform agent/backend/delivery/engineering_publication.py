@@ -3,6 +3,7 @@
 from app.delivery.engineering_models import (
     EngineeringEvidence,
     EngineeringIntake,
+    EngineeringIntegration,
     EngineeringRelease,
     digest,
 )
@@ -92,6 +93,32 @@ class EngineeringPublicationService:
             }
             self.store.put(key, "engineering-publication", record)
             return record
+
+    def integrate_reviewed(self, intake_id):
+        """The architect's yes from the dashboard: integrate the published PR.
+
+        GitHub still verifies the architect's exact review; nothing is approved here.
+        """
+        bundle = self.engineering.get(intake_id)
+        runs = [run for run in bundle["evidence"] if run["reported_status"] == "passed"]
+        if len(runs) < 2:
+            raise DeliveryConflict("Faltan corridas exitosas local y de CI")
+        state = self.store.get(f"process:{bundle['intake']['case_id']}")
+        limits = sorted(
+            {
+                limit
+                for entry in bundle["catalog"]["entries"]
+                for limit in entry["limits"]
+            }
+        ) or ["Validado solo en el emulador AWS local."]
+        return self.integrate(
+            EngineeringIntegration(
+                intake_id=intake_id,
+                ci_run_id=runs[-1]["run_id"],
+                revision=state["revision"] + 1,
+                compatibility_limits=limits[:30],
+            )
+        )
 
     def integrate(self, request):
         bundle = self.engineering.get(request.intake_id)
