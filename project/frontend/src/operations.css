@@ -617,3 +617,15 @@ dd { margin: 0; }
   font-weight: 600; color: #fff; background: #1f883d; border: 0; border-radius: 999px;
   box-shadow: 0 6px 18px rgba(31, 136, 61, .3); cursor: pointer; }
 .handoff-button:hover { background: #1a7f37; }
+
+/* Project closed: a calm, centered confirmation with the report one click away. */
+.closed-card { display: grid; justify-items: center; gap: .5rem; max-width: 34rem; margin: 2rem auto;
+  padding: 2rem 2.2rem; text-align: center; background: #f3faf5; border-radius: 22px;
+  box-shadow: 0 0 0 1px #c9e7d2 inset; animation: closed-in .5s ease-out both; }
+.closed-card strong { font-size: 1.35rem; color: #14532d; }
+.closed-card p { margin: 0; color: #3f5f4a; line-height: 1.5; }
+.closed-check { display: grid; place-items: center; width: 3.4rem; height: 3.4rem; border-radius: 50%;
+  background: #1f883d; box-shadow: 0 8px 22px rgba(31, 136, 61, .28); }
+.closed-check svg { width: 1.8rem; fill: none; stroke: #fff; stroke-width: 2.6;
+  stroke-linecap: round; stroke-linejoin: round; }
+@keyframes closed-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }

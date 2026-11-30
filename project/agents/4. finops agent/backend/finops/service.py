@@ -668,12 +668,14 @@ class FinOpsService:
         current = self.store.get(key)
         if current:
             return current
+        session = self.store.start_work(case_id, "stage-4", "finops-agent", "agent")
         record = {
             "case_id": case_id,
             "revision": revision,
             "analysis": estimate(package),
             "decision": None,
         }
+        self.store.stop_work(session, "finops-agent")
         self.store.put(key, "finops_catalog_estimate", record)
         self.store.event(
             f"finops-catalog-estimate:{case_id}:{revision}",
@@ -702,6 +704,8 @@ class FinOpsService:
             "architecture_revision": revision,
         }
         self.store.put(key, "finops_catalog_estimate", record)
+        if approve:
+            self.store.complete_phase(case_id, "stage-4")
         return record
 
     def current_decision(self, case_id, revision):

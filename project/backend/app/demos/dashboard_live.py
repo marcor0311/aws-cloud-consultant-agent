@@ -1409,6 +1409,27 @@ class LiveDashboardFlow(DashboardFlow):
             view["process_stage"] = 6
         return view
 
+    def _closing_summary(self, case_id, revision):
+        from app.delivery.executive_pdf import duration
+        from app.delivery.metrics import case_metrics
+
+        measured = case_metrics(self.store.metrics(case_id), self.store.clock())
+        lead = sum(
+            item["lead_time_seconds"] or 0
+            for item in measured["phases"]
+            if item["phase"] != "report"
+        )
+        estimate = self.call(
+            self.finops,
+            "consultar_estimacion_catalogo",
+            expediente_id=case_id,
+            revision=revision,
+        )["analysis"]
+        return (
+            f"Arquitectura, costos (USD {estimate['monthly_subtotal']}/mes) e "
+            f"infraestructura como código entregados en {duration(lead)} de lead time."
+        )
+
     def _fast_report(self, case_id, record, revision, run):
         key = f"report-fast:{case_id}:{revision}"
         if not self.store.get(key):
@@ -1433,6 +1454,27 @@ class LiveDashboardFlow(DashboardFlow):
                 revision=revision,
             )
             project = self._current_project() or {}
+            from app.delivery.metrics import case_metrics
+
+            self.store.phase(case_id, "stage-6", os.getenv("WORKFLOW_MANAGER_ID", ""))
+            session = self.store.start_work(case_id, "stage-6", "report-agent", "agent")
+            labels = {
+                "discovery": "Agente 1: Preparación",
+                "prioritization": "Agente 2: Apertura",
+                "architecture": "Agente 3: Arquitectura",
+                "finops": "Agente 4: FinOps",
+                "engineering": "Agente 5: Ingeniería",
+            }
+            measured = case_metrics(self.store.metrics(case_id), self.store.clock())
+            timings = [
+                {
+                    "label": labels[item["phase"]],
+                    "lead": item["lead_time_seconds"],
+                    "process": item["process_time_seconds"],
+                }
+                for item in measured["phases"]
+                if item["phase"] in labels
+            ]
             pdf = render(
                 {
                     "project": project.get("name") or package["project_id"],
@@ -1476,8 +1518,11 @@ class LiveDashboardFlow(DashboardFlow):
                         f"Sin tarifa en el catálogo: {item}"
                         for item in estimate["pending_resources"]
                     ],
+                    "timings": timings,
                 }
             )
+            self.store.stop_work(session, "report-agent")
+            self.store.complete_phase(case_id, "stage-6")
             import base64
 
             self.store.put(key, "report_fast", {"pdf": base64.b64encode(pdf).decode()})
@@ -1487,7 +1532,7 @@ class LiveDashboardFlow(DashboardFlow):
             "revision": 1,
             "running": False,
             "failed": False,
-            "closed": True,
+            "closed": {"summary": self._closing_summary(case_id, revision)},
             "document_names": ["informe-ejecutivo.pdf"],
             "deliverables": self._deliverables(
                 [

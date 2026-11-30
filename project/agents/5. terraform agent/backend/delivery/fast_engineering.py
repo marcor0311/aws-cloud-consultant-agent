@@ -82,6 +82,10 @@ class FastEngineering:
             "effort": self.effort,
             "started_at": self.store.clock(),
         }
+        self.store.phase(case_id, "stage-5", os.getenv("WORKFLOW_MANAGER_ID", ""))
+        run["session_id"] = self.store.start_work(
+            case_id, "stage-5", "engineering-agent", "agent"
+        )
         self.store.put(self.key(case_id, revision), "engineering_fast", run)
         threading.Thread(target=self._work, args=(run, package), daemon=True).start()
         return run
@@ -201,6 +205,11 @@ class FastEngineering:
             run.update(status="done", files=files, checks=checks)
         except Exception as error:
             run.update(status="failed", error=str(error))
+        if run.get("session_id"):
+            try:
+                self.store.stop_work(run["session_id"], "engineering-agent")
+            except ValueError:
+                pass
         self.store.put(self.key(case_id, revision), "engineering_fast", run)
 
     def decide(
@@ -238,6 +247,7 @@ class FastEngineering:
             assignee=assignee,
         )
         run["decision"] = {"decision": "approved", "architect": architect}
+        self.store.complete_phase(case_id, "stage-5")
         run["github"] = record
         self.store.put(self.key(case_id, revision), "engineering_fast", run)
         return run

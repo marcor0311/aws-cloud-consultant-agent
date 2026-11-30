@@ -612,9 +612,17 @@ function renderReport(rep) {
     if (!date.value) date.value = new Date().toISOString().slice(0, 10);
   }
   if (rep.closed) {
-    const {date, audience} = rep.closed;
-    byId("closed-detail").textContent = [date && `Presentado el ${date}`, audience && `a ${audience}`]
-      .filter(Boolean).join(" ") + ".";
+    const {date, audience, summary} = rep.closed;
+    byId("closed-detail").textContent = summary
+      || [date && `Presentado el ${date}`, audience && `a ${audience}`].filter(Boolean).join(" ");
+    const pdf = (rep.document_names || []).find((name) => name.endsWith(".pdf"));
+    const open = byId("closed-report");
+    open.hidden = !pdf;
+    open.onclick = () => {
+      const root = `/rehearsal/report/${encodeURIComponent(rep.case_id)}/revisions/${rep.revision}`;
+      const docs = [{name: pdf, url: `${root}/documents/${encodeURIComponent(pdf)}`}];
+      openPreview(pdf, docs);
+    };
   }
   if (!rep.decision) return;
   const note = byId("report-note");

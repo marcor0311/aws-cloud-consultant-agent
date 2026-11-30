@@ -3,15 +3,99 @@
 from io import BytesIO
 from xml.sax.saxutils import escape
 
+from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+WORK = colors.HexColor("#647d8c")
+WAIT = colors.HexColor("#dccbb0")
+INK = colors.HexColor("#2f3b45")
+
+
+def duration(seconds):
+    if seconds is None:
+        return "sin registro"
+    minutes = seconds / 60
+    if minutes < 60:
+        return f"{minutes:.0f} min" if minutes >= 1 else f"{seconds:.0f} s"
+    hours = minutes / 60
+    return f"{hours:.1f} h" if hours < 24 else f"{hours / 24:.1f} días"
+
+
+def timing_chart(stages, width=174 * mm):
+    """One bar per agent: process time (work) and the rest of its lead time (wait)."""
+    label_w, value_w, row_h, bar_h = 46 * mm, 26 * mm, 9 * mm, 4.2 * mm
+    bar_w = width - label_w - value_w
+    longest = max((s["lead"] or 0 for s in stages), default=0) or 1
+    height = row_h * len(stages) + 9 * mm
+    drawing = Drawing(width, height)
+    for index, stage in enumerate(stages):
+        y = height - (index + 1) * row_h
+        drawing.add(
+            String(0, y + 1.2 * mm, stage["label"], fontSize=9.5, fillColor=INK)
+        )
+        lead, work = stage["lead"] or 0, min(stage["process"] or 0, stage["lead"] or 0)
+        drawing.add(
+            Rect(
+                label_w,
+                y,
+                bar_w * work / longest,
+                bar_h,
+                fillColor=WORK,
+                strokeColor=None,
+            )
+        )
+        drawing.add(
+            Rect(
+                label_w + bar_w * work / longest,
+                y,
+                bar_w * (lead - work) / longest,
+                bar_h,
+                fillColor=WAIT,
+                strokeColor=None,
+            )
+        )
+        drawing.add(
+            String(
+                width,
+                y + 1.2 * mm,
+                duration(stage["lead"]),
+                fontSize=9.5,
+                fillColor=INK,
+                textAnchor="end",
+                fontName="Helvetica-Bold",
+            )
+        )
+    work = sum(s["process"] or 0 for s in stages)
+    wait = sum(max((s["lead"] or 0) - (s["process"] or 0), 0) for s in stages)
+    drawing.add(Rect(0, 1 * mm, 3 * mm, 3 * mm, fillColor=WORK, strokeColor=None))
+    drawing.add(
+        String(
+            4.5 * mm,
+            1.3 * mm,
+            f"Process time (trabajo): {duration(work)}",
+            fontSize=8.5,
+            fillColor=INK,
+        )
+    )
+    drawing.add(Rect(62 * mm, 1 * mm, 3 * mm, 3 * mm, fillColor=WAIT, strokeColor=None))
+    drawing.add(
+        String(
+            66.5 * mm,
+            1.3 * mm,
+            f"Espera: {duration(wait)}",
+            fontSize=8.5,
+            fillColor=INK,
+        )
+    )
+    return drawing
 
 
 def render(summary):
-    """summary: project, company, stages [(stage, result, link)], cost, resources."""
+    """Only what the report is for: lead time and process time per agent."""
     styles = getSampleStyleSheet()
     out = BytesIO()
     doc = SimpleDocTemplate(
@@ -23,44 +107,30 @@ def render(summary):
         bottomMargin=18 * mm,
         title=f"Informe ejecutivo: {summary['project']}",
     )
-    text = lambda value, style="BodyText": Paragraph(escape(str(value)), styles[style])  # noqa: E731
+
+    def text(value, style="BodyText"):
+        return Paragraph(escape(str(value)), styles[style])
+
+    timings = summary.get("timings") or []
+    total = sum(t["lead"] or 0 for t in timings)
     story = [
         text(f"Informe ejecutivo: {summary['project']}", "Title"),
         text(summary.get("company", ""), "Heading3"),
         Spacer(1, 6 * mm),
-        text("Resumen", "Heading2"),
         text(
-            f"Arquitectura AWS en {summary['region']} aprobada, costeada y "
-            f"entregada como infraestructura como código. Costo mensual estimado: "
-            f"USD {summary['monthly_cost']} frente a un presupuesto de "
-            f"USD {summary['monthly_budget']} ({summary['budget_result']})."
+            f"Tiempo transcurrido por agente (lead time total: {duration(total)})",
+            "Heading2",
         ),
+        timing_chart(timings),
         Spacer(1, 4 * mm),
-        text("Etapas del proyecto", "Heading2"),
+        text(
+            "Lead time: tiempo total desde que el agente recibe el expediente hasta que "
+            "lo entrega a la siguiente etapa, incluidas las esperas."
+        ),
+        text(
+            "Process time: tiempo en que el agente o la persona responsable trabajó "
+            "activamente en el expediente dentro de su etapa."
+        ),
     ]
-    rows = [["Etapa", "Resultado", "Evidencia"]] + [
-        [
-            Paragraph(escape(a), styles["BodyText"]),
-            Paragraph(escape(b), styles["BodyText"]),
-            Paragraph(escape(c), styles["BodyText"]),
-        ]
-        for a, b, c in summary["stages"]
-    ]
-    table = Table(rows, colWidths=[38 * mm, 52 * mm, 84 * mm])
-    table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#232f3e")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d2d2d7")),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]
-        )
-    )
-    story += [table, Spacer(1, 4 * mm), text("Servicios AWS", "Heading2")]
-    story += [text(f"• {item}") for item in summary["resources"]]
-    if summary.get("pending"):
-        story += [Spacer(1, 4 * mm), text("Pendientes", "Heading2")]
-        story += [text(f"• {item}") for item in summary["pending"]]
     doc.build(story)
     return out.getvalue()

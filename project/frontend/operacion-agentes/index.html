@@ -149,9 +149,11 @@
             <button type="submit">Cerrar proyecto</button>
           </div>
         </form>
-        <section id="rehearsal-closed" class="opening-result" data-result="done" role="status" hidden>
+        <section id="rehearsal-closed" class="closed-card" role="status" hidden>
+          <span class="closed-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></span>
           <strong>Proyecto cerrado</strong>
           <p id="rehearsal-closed-detail"></p>
+          <button type="button" id="rehearsal-closed-report" class="handoff-button">Ver informe ejecutivo (PDF)</button>
         </section>
         <form id="rehearsal-assignment" class="confirmation" hidden>
           <label for="rehearsal-architect">Arquitecto disponible</label>
