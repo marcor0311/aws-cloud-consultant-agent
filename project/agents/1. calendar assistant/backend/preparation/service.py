@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from threading import RLock
@@ -28,7 +29,7 @@ class PreparationService:
         self,
         graph: WorkflowExecution,
         store=None,
-        manager_id="engagement-manager",
+        manager_id=os.getenv("WORKFLOW_MANAGER_ID") or "engagement-manager",
         on_sync=None,
         direction_actor="executive-direction-agent",
         notifications=True,

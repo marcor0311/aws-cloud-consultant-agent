@@ -235,7 +235,9 @@ class CodexEngineer:
                         'web_search="disabled"',
                         *servers,
                         "-s",
-                        "workspace-write",
+                        # Set ENGINEERING_CODEX_SANDBOX=danger-full-access to allow the
+                        # Docker AWS emulator, git writes and gh network access.
+                        os.getenv("ENGINEERING_CODEX_SANDBOX") or "workspace-write",
                         "-C",
                         str(folder),
                         "--add-dir",
