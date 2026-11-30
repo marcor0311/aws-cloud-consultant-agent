@@ -213,7 +213,7 @@ def live_dashboard(case_id):
         env.update(CALENDAR_ASSISTANT_MODE="live", WORKFLOW_ENABLED="1")
         client = resources.enter_context(httpx.Client(timeout=30, trust_env=False))
         interpreter = LocalScheduleInterpreter(
-            client, os.getenv("DASHBOARD_OLLAMA_MODEL", "qwen3:1.7b-q4_K_M")
+            client, os.getenv("DASHBOARD_OLLAMA_MODEL", "qwen3:4b")
         )
         interpreter.warm_up()
         flow = LiveDashboardFlow(
