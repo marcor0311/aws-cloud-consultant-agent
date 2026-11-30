@@ -210,6 +210,15 @@ def test_dashboard_chat_meeting_and_architecture_handoff(tmp_path):
         assert receipt["architecture_issue"]["assignee"] == "arquitecta-demo"
         assert revised in receipt["work"]["context"]
         assert need in receipt["work"]["scope"]
+        published = case_dir / "github-preview" / "repository" / "docs" / "01-discovery"
+        assert {
+            "resumen-reunion.pdf",
+            "ficha-proyecto.pdf",
+            "presentacion.html",
+            "presentacion.pdf",
+            "transcripcion.pdf",
+            "speaker-notes.md",
+        } <= {path.name for path in published.iterdir()}
         page.get_by_text("Ver contenido del issue").click()
         expect(page.locator("#rehearsal-issue")).to_contain_text(need)
         assert {"initial_meeting", "preparation", "stage-2", "architecture"} <= {

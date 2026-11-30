@@ -1,17 +1,13 @@
 """Rehearse Agent 1, document preparation and Agent 2 on one local case."""
 
-import hashlib
 import json
 import re
 from typing import TypedDict
-from xml.sax.saxutils import escape
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate
 
 from app.core.config import PROJECT_DIR
 from app.demos.workflow import (
@@ -428,53 +424,17 @@ class DashboardFlow:
         if not yes(text):
             return self.edit_review(case_id, revision, "summary", text)
         if not current["package"].get("speaker_notes"):
-            self._stage_documents(case_id, current)
+            self.call(
+                self.preparation,
+                "generar_archivos_presentacion",
+                expediente_id=case_id,
+                revision=revision,
+            )
             self.approve_review(case_id, revision)
         return {
             "stage": "script",
             "reply": "Preparé el guion. Revísalo y escribe «sí» para entregar la revisión a Dirección.",
         }
-
-    def _stage_documents(self, case_id, state):
-        revision = state["revision"]
-        artifact = self.store.get(f"artifact:{case_id}:{revision}")
-        package = ExecutivePackage.model_validate(artifact["package"])
-        documents = artifact["documents"]
-        directory = self.directory / "presentation" / case_id / f"v{revision}"
-        directory.mkdir(parents=True, exist_ok=True)
-        styles = getSampleStyleSheet()
-        for name, text in {
-            "resumen.pdf": documents["executive-summary.md"],
-            "ficha.pdf": "\n".join(need.text for need in package.needs),
-            "presentacion.pdf": documents["presentation.md"],
-        }.items():
-            paragraphs = [
-                Paragraph(escape(line), styles["BodyText"])
-                for line in text.splitlines()
-                if line
-            ]
-            SimpleDocTemplate(str(directory / name)).build(paragraphs)
-        (directory / "transcripcion.md").write_text(
-            state["transcript"], encoding="utf-8"
-        )
-        (directory / "presentacion.html").write_text(
-            '<!doctype html><meta charset="utf-8"><title>Presentación de prueba</title><pre>'
-            + escape(documents["presentation.md"])
-            + "</pre>",
-            encoding="utf-8",
-        )
-        files = [
-            {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-            for path in sorted(directory.iterdir())
-        ]
-        self.call(
-            self.preparation,
-            "registrar_archivos_presentacion",
-            expediente_id=case_id,
-            revision=revision,
-            archivos=files,
-            directorio=str(directory),
-        )
 
     def approve_review(self, case_id, revision):
         self.call(
