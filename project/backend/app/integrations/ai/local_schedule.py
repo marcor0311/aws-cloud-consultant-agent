@@ -84,6 +84,9 @@ class LocalScheduleInterpreter:
             ) from error
         if proposal.time and not HOUR_HINT.search(text):
             proposal.time = None
+        if proposal.time and int(proposal.time[:2]) < 7:
+            # Office hours: "a las 4" or "a la 1 y media" mean the afternoon.
+            proposal.time = f"{int(proposal.time[:2]) + 12:02d}{proposal.time[2:]}"
         if proposal.time and not re.fullmatch(r"\d{2}:(00|30)", proposal.time):
             raise ValueError(
                 "Las citas empiezan en punto o a la media hora. Propón una hora con minutos 00 o 30."
