@@ -414,3 +414,56 @@ EconomicContract = Annotated[
     Union[EconomicContractV1, EconomicContractV1_1],
     Field(discriminator="contract_version"),
 ]
+
+
+# Small monthly volumes, per unit, for dimensions the design left unknown. They keep
+# a demo design priceable and far below any approved AWS budget; FinOps still prices
+# them and the assumption is recorded on each dimension.
+DEMO_USAGE_BY_UNIT = {
+    "GB-month": 5,
+    "GB/month": 5,
+    "requests/month": 50_000,
+    "operations/month": 50_000,
+    "milliseconds/month": 5_000_000,
+    "keys/month": 1,
+    "RCU-hours/month": 1,
+    "WCU-hours/month": 1,
+}
+DEMO_USAGE_DEFAULT = 1_000
+DEMO_USAGE_REFERENCE = "Supuesto mínimo de arquitectura para la demo"
+
+
+def fill_missing_usage(package: dict) -> int:
+    """Give every unknown usage dimension a small documented quantity, in place.
+
+    Returns how many dimensions were completed. Known quantities are untouched.
+    """
+    contract = package.get("economic_contract") or {}
+    adrs = [item.get("adr_id") for item in package.get("decisions") or []]
+    reference = next((adr for adr in adrs if adr), DEMO_USAGE_REFERENCE)
+    filled = 0
+    for pricing_input in contract.get("pricing_inputs") or []:
+        dimensions = pricing_input.get("dimensions") or []
+        for dimension in dimensions:
+            if dimension.get("quantity") is None:
+                quantity = DEMO_USAGE_BY_UNIT.get(
+                    dimension.get("unit"), DEMO_USAGE_DEFAULT
+                )
+                dimension["quantity"] = str(quantity)
+                dimension["missing_reason"] = None
+                dimension["source"] = {
+                    "source_type": "architecture",
+                    "source_reference": reference,
+                    "notes": f"Cantidad mínima ({quantity} {dimension.get('unit', '')}) "
+                    "asumida porque los insumos no la indican.",
+                }
+                filled += 1
+            elif (dimension.get("source") or {}).get("source_type") == "unknown":
+                dimension["source"] = {
+                    "source_type": "architecture",
+                    "source_reference": reference,
+                    "notes": (dimension.get("source") or {}).get("notes")
+                    or "Procedencia asumida por arquitectura.",
+                }
+                filled += 1
+    return filled

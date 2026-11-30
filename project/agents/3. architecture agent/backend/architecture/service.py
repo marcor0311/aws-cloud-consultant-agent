@@ -4,12 +4,14 @@ import base64
 import hashlib
 import json
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from pathlib import Path
 from threading import RLock
 
 from app.architecture.corrections import FinOpsCorrectionRequest
 from app.architecture.diagram_layout import arrange_saved_awsdac
 from app.architecture.diagram_renderer import ROUTING_VERSION, AwsDacRenderer
+from app.architecture.economics import fill_missing_usage
 from app.architecture.github_delivery import (
     GitHubApprovalReceipt,
     GitHubFinOpsIssueReceipt,
@@ -740,6 +742,7 @@ class ArchitectureService:
         return handoff
 
     def start(self, case_id, input_id, package):
+        package = self._priceable(package)
         validated = ArchitecturePackage.model_validate(package)
         payload = validated.model_dump(mode="json")
         fingerprint = self.digest(payload)
@@ -816,6 +819,7 @@ class ArchitectureService:
             return self.get(case_id)
 
     def replace(self, case_id, revision, package):
+        package = self._priceable(package)
         validated = ArchitecturePackage.model_validate(package)
         payload = validated.model_dump(mode="json")
         with (
@@ -856,6 +860,72 @@ class ArchitectureService:
             self.graph.continue_run(self.thread_id(case_id))
             self._sync(case_id)
             return self.get(case_id)
+
+    def _priceable(self, package):
+        """Demo shortcut: unknown usage gets a small documented quantity, so an
+        approved design never ends up blocked for FinOps."""
+        if not self.require_priceable_designs or not isinstance(package, dict):
+            return package
+        package = deepcopy(package)
+        fill_missing_usage(package)
+        return package
+
+    def complete_blocked_for_finops(self, case_id):
+        """Fill the missing usage of an approved, blocked revision in place and hand it
+        to FinOps, without generating the design again."""
+        with (
+            self.lock,
+            self.store.lock(f"architecture:{case_id}") if self.store else nullcontext(),
+            self._agent_work(case_id, "complete-blocked-for-finops"),
+        ):
+            state = self.get(case_id)["state"]
+            if state.get("status") != "blocked_for_finops_inputs":
+                raise ValueError("El diseño no está bloqueado para FinOps.")
+            payload = deepcopy(state["package"])
+            filled = fill_missing_usage(payload)
+            validated = ArchitecturePackage.model_validate(payload)
+            payload = validated.model_dump(mode="json")
+            digest = self.digest(payload)
+            documents = validated.artifacts()
+            self._render_revision_diagram(
+                case_id,
+                state["revision"],
+                digest,
+                documents.get("architecture.aws-dac.yaml"),
+            )
+            previous = next(
+                (
+                    item
+                    for item in state.get("approval_history", [])
+                    if item["revision"] == state["revision"]
+                    and item["decision"] == "approve"
+                ),
+                {},
+            )
+            approval = {
+                **previous,
+                "artifact_sha256": digest,
+                "feedback": f"Consumo completado con {filled} supuestos mínimos.",
+            }
+            self.graph.update(
+                self.thread_id(case_id),
+                {
+                    "package": payload,
+                    "documents": documents,
+                    "artifact_sha256": digest,
+                    "status": "approved",
+                    "decision": "approve",
+                    "feedback": "",
+                    "approval_history": [
+                        *state.get("approval_history", []),
+                        approval,
+                    ],
+                },
+                after_step="architect_review",
+            )
+            self.graph.continue_run(self.thread_id(case_id))
+            self._sync(case_id)
+            return {**self.get(case_id), "completed_dimensions": filled}
 
     def reopen_blocked_for_finops(self, case_id):
         """An approved design FinOps cannot price goes back to Agent 3 for a new revision."""
@@ -958,6 +1028,7 @@ class ArchitectureService:
             return {"duplicate": False, **self.get(case_id)}
 
     def revise_from_finops(self, case_id, request_id, package):
+        package = self._priceable(package)
         validated = ArchitecturePackage.model_validate(package)
         payload = validated.model_dump(mode="json")
         payload_hash = self.digest(payload)

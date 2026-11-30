@@ -1039,6 +1039,13 @@ class LiveDashboardFlow(DashboardFlow):
             )["state"]
         except Exception:
             design = {}
+        if design.get("status") == "blocked_for_finops_inputs":
+            # Approved but missing usage: Agent 3 fills it in place, no new design.
+            design = self.call(
+                self.architecture,
+                "completar_consumo_arquitectura",
+                expediente_id=case_id,
+            )["state"]
         running = (run or {}).get("status") == "running"
         failed = (run or {}).get("status") == "failed"
         # Una revisión rechazada o en regeneración no se muestra: cada entregable
@@ -1086,8 +1093,7 @@ class LiveDashboardFlow(DashboardFlow):
             missing = len((design.get("handoff") or {}).get("blocking_reasons") or [])
             detail = (
                 "Diseño aprobado, pero FinOps no puede costearlo: faltan "
-                f"{missing} cantidades o procedencias de consumo. Reintenta para que "
-                "el agente 3 genere una revisión con todas las cantidades."
+                f"{missing} cantidades o procedencias de consumo."
             )
         elif failed:
             detail = self.architect.failure_message(run)
@@ -1105,10 +1111,7 @@ class LiveDashboardFlow(DashboardFlow):
                 "can_retry": bool(
                     issue
                     and not running
-                    and (
-                        (failed and status in (None, "changes_requested"))
-                        or status == "blocked_for_finops_inputs"
-                    )
+                    and (failed and status in (None, "changes_requested"))
                 ),
                 "case_id": case_id,
                 "revision": design.get("revision"),
@@ -1536,13 +1539,6 @@ class LiveDashboardFlow(DashboardFlow):
             )
         run = self.architect.status(case_id) or {}
         feedback = run.get("feedback") or ""
-        if architecture.get("blocked_for_finops"):
-            # Approved but unpriceable: Agent 3 reopens it and Codex corrects it.
-            feedback = self.call(
-                self.architecture,
-                "reabrir_arquitectura_bloqueada",
-                expediente_id=case_id,
-            )["feedback"]
         self._start_architecture(case_id, feedback=feedback)
         return self.snapshot()
 

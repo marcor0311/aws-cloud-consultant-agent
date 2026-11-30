@@ -119,6 +119,11 @@ def create_server(service):
         return call(service.validate_project_evidence, expediente_id)
 
     @server.tool()
+    def completar_consumo_arquitectura(expediente_id: str) -> dict:
+        """Completa el consumo faltante de una revisión aprobada y la entrega a FinOps."""
+        return call(service.complete_blocked_for_finops, expediente_id)
+
+    @server.tool()
     def reabrir_arquitectura_bloqueada(expediente_id: str) -> dict:
         """Devuelve a corrección una revisión aprobada que FinOps no puede costear."""
         return call(service.reopen_blocked_for_finops, expediente_id)

@@ -19,6 +19,7 @@ def test_dedicated_mcp_has_only_architecture_tools(tmp_path):
             "validar_evidencias_proyecto",
             "publicar_arquitectura_local",
             "reabrir_arquitectura_bloqueada",
+            "completar_consumo_arquitectura",
             "preparar_publicacion_github",
             "registrar_pull_request_github",
             "registrar_aprobacion_pr_github",

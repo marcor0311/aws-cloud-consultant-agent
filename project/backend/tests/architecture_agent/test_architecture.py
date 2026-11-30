@@ -442,14 +442,6 @@ def _unpriceable(proposal):
     return incomplete
 
 
-def test_priceable_gate_rejects_designs_finops_cannot_price(proposal, tmp_path):
-    connection, service = service_at(tmp_path / "gate.sqlite3")
-    service.require_priceable_designs = True
-    with pytest.raises(ValueError, match="FinOps no podría costear"):
-        service.start("gated", "issue-19", _unpriceable(proposal))
-    connection.close()
-
-
 def test_blocked_approved_design_reopens_for_correction(proposal, tmp_path):
     connection, service = service_at(tmp_path / "reopen.sqlite3")
     current = service.start("reopen", "issue-19", _unpriceable(proposal))["state"]
@@ -460,4 +452,25 @@ def test_blocked_approved_design_reopens_for_correction(proposal, tmp_path):
     corrected = service.replace("reopen", 1, proposal)["state"]
     assert corrected["status"] == "awaiting_review"
     assert corrected["revision"] == 2
+    connection.close()
+
+
+def test_blocked_approved_design_is_completed_in_place(proposal, tmp_path):
+    connection, service = service_at(tmp_path / "complete.sqlite3")
+    current = service.start("complete", "issue-19", _unpriceable(proposal))["state"]
+    blocked = service.review("complete", 1, current["artifact_sha256"], "approve")
+    assert blocked["state"]["status"] == "blocked_for_finops_inputs"
+    done = service.complete_blocked_for_finops("complete")
+    assert done["completed_dimensions"] >= 1
+    assert done["state"]["status"] == "ready_for_finops"
+    assert done["state"]["revision"] == 1
+    connection.close()
+
+
+def test_new_designs_are_completed_instead_of_blocked(proposal, tmp_path):
+    connection, service = service_at(tmp_path / "auto.sqlite3")
+    service.require_priceable_designs = True
+    current = service.start("auto", "issue-19", _unpriceable(proposal))["state"]
+    final = service.review("auto", 1, current["artifact_sha256"], "approve")["state"]
+    assert final["status"] == "ready_for_finops"
     connection.close()

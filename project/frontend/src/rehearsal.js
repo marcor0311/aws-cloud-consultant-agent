@@ -298,7 +298,6 @@ function showOpening(state) {
   architectureStartedAt = !rep && !eng && !fin && arch?.running ? arch.started_at : null;
   tickWorkingTimer();
   byId("working-spinner").hidden = rep ? !rep.running : eng ? !eng.running : fin ? !fin.running : arch ? !arch.running : step !== "pending";
-  byId("arch-retry").hidden = Boolean(fin || eng || rep) || !arch?.can_retry;
   byId("finops-retry").hidden = !fin?.can_retry;
   byId("engineering-retry").hidden = !eng?.can_retry;
   byId("report-retry").hidden = !rep?.can_retry;
@@ -1003,11 +1002,6 @@ byId("engineering-retry").addEventListener("click", () => {
 byId("finops-retry").addEventListener("click", () => {
   if (currentState?.finops?.can_retry) {
     meetingAction(`finops/${encodeURIComponent(currentState.case_id)}/retry`);
-  }
-});
-byId("arch-retry").addEventListener("click", () => {
-  if (currentState?.architecture?.can_retry) {
-    meetingAction(`architecture/${encodeURIComponent(currentState.case_id)}/retry`);
   }
 });
 
