@@ -1378,6 +1378,7 @@ class LiveDashboardFlow(DashboardFlow):
         view["engineering"] = {
             "status": detail,
             "running": run["status"] == "running",
+            "started_at": run.get("started_at") if run["status"] == "running" else None,
             "failed": run["status"] == "failed",
             "can_retry": run["status"] == "failed",
             "case_id": case_id,
@@ -1387,8 +1388,7 @@ class LiveDashboardFlow(DashboardFlow):
                 groups, files, run["status"] == "running"
             ),
             "checks": {
-                "local": validate
-                or ("running" if run["status"] == "running" else None),
+                "local": None,
                 "pr": {"state": "merged", "url": pr["url"], "number": pr["number"]}
                 if pr
                 else None,

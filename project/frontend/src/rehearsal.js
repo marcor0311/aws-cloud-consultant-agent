@@ -296,7 +296,9 @@ function showOpening(state) {
     : fin ? !fin.decision && fin.status
     : arch ? !arch.decision && arch.status : step === "pending" ? state.reply : "";
   byId("working").hidden = !working;
-  architectureStartedAt = !rep && !eng && !fin && arch?.running ? arch.started_at : null;
+  // Same elapsed-time counter for Architecture and Engineering while they run.
+  architectureStartedAt = !rep && !eng && !fin && arch?.running ? arch.started_at
+    : !rep && eng?.running ? eng.started_at : null;
   tickWorkingTimer();
   byId("working-spinner").hidden = rep ? !rep.running : eng ? !eng.running : fin ? !fin.running : arch ? !arch.running : step !== "pending";
   byId("arch-handoff").hidden = Boolean(fin || eng || rep) || !arch?.handoff_pending;
