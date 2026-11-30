@@ -95,6 +95,20 @@
           <strong id="rehearsal-opening-result-title"></strong>
           <p id="rehearsal-opening-result-detail"></p>
         </section>
+        <form id="rehearsal-budget" class="opening-step" hidden>
+          <h3>Presupuesto total aprobado</h3>
+          <p id="rehearsal-budget-error" class="opening-error" role="alert" hidden></p>
+          <div class="budget-row">
+            <span aria-hidden="true">USD</span>
+            <input id="rehearsal-budget-amount" type="number" min="1" step="1" inputmode="numeric" required aria-label="Presupuesto en USD">
+            <button type="submit">Continuar</button>
+          </div>
+        </form>
+        <section id="rehearsal-working" class="working" role="status" hidden>
+          <span class="working-spinner" aria-hidden="true"></span>
+          <strong id="rehearsal-working-title"></strong>
+          <p id="rehearsal-working-detail"></p>
+        </section>
         <section id="rehearsal-arch-decision" class="confirmation" aria-labelledby="arch-decision-title" hidden>
           <h3 id="arch-decision-title">¿Apruebas el diseño de arquitectura?</h3>
           <ul id="rehearsal-arch-vote" class="board-members"></ul>

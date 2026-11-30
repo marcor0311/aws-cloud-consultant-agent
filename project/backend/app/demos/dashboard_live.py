@@ -735,16 +735,27 @@ class LiveDashboardFlow(DashboardFlow):
                 "confirmation": None, "outcome": None, "queue": [],
                 "opening_error": None, "architecture_issue": None}
         if not d.get("session") and d.get("step") == "done":
-            # Recorded by the earlier dashboard copy: no real repository or issue exists.
-            return {**view, "stage": "completed", "outcome": "delivered", "process_stage": 3,
-                    "opening_step": "done", "board": None,
-                    **self._architecture_view(case_id, None, None)}
+            # The earlier dashboard copy faked this handoff: hand it to Agent 2 for real.
+            d = self._reopen_with_agent(case_id, d)
         if not d.get("session"):
             return {**view, "stage": "board", "opening_step": "board",
                     "reply": f"La junta directiva debe votar: {len(d['votes'])} de "
                              f"{len(BOARD_MEMBERS)} votos. Se requieren todos a favor."}
         result = self.call(self.opening, "consultar_sesion_apertura", sesion_id=d["session"])
         return {**view, **self._agent_view(case_id, result)}
+
+    def _reopen_with_agent(self, case_id, legacy):
+        started = self.call(self.opening, "iniciar_apertura_guiada")
+        d = {"votes": legacy["votes"], "session": started["session_id"]}
+        self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
+                  respuesta=case_id)
+        self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
+                  respuesta="sí")
+        if legacy.get("priority"):
+            self.call(self.opening, "responder_apertura_guiada", sesion_id=d["session"],
+                      respuesta=str(legacy["priority"]))
+        self._save_direction(case_id, d)
+        return d
 
     def _agent_view(self, case_id, result):
         status = result["status"]

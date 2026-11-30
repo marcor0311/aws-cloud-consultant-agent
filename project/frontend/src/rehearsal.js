@@ -262,6 +262,18 @@ function showOpening(state) {
   byId("queue").hidden = step !== "priority";
   byId("architects").hidden = step !== "architect";
   byId("opening-actions").hidden = step !== "confirm";
+  byId("budget").hidden = step !== "budget";
+  if (step === "budget") {
+    byId("budget-error").hidden = !state.opening_error;
+    byId("budget-error").textContent = state.opening_error || "";
+  }
+  // Something is running on its own: Agent 2 opening on GitHub or Agent 3 designing.
+  const working = arch ? !arch.decision && arch.status : step === "pending" ? state.reply : "";
+  byId("working").hidden = !working;
+  if (working) {
+    byId("working-title").textContent = arch ? "El agente 3 está diseñando la arquitectura" : "El agente 2 está abriendo el proyecto";
+    byId("working-detail").textContent = working;
+  }
   const done = step === "done" || step === "rejected";
   byId("opening-result").hidden = !done;
   if (!step) return;
@@ -694,6 +706,11 @@ byId("queue-list").addEventListener("click", (event) => {
 byId("architect-cards").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-login]");
   if (button) meetingAction("chat", {text: button.dataset.login});
+});
+byId("budget").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const amount = byId("budget-amount").value.trim();
+  if (amount) meetingAction("chat", {text: amount});
 });
 byId("opening-confirm").addEventListener("click", () => meetingAction("chat", {text: "sí"}));
 byId("opening-back").addEventListener("click", () => meetingAction("chat", {text: "no"}));
