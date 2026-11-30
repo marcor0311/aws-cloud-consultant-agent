@@ -1,38 +1,45 @@
 """Rehearse Agent 1, document preparation and Agent 2 on one local case."""
 
-import hashlib
 import json
-import logging
 import re
-import subprocess
 from typing import TypedDict
-from xml.sax.saxutils import escape
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate
+from mcp.client import Client
+from mcp.client.stdio import StdioServerParameters
 
 from app.core.config import PROJECT_DIR
 from app.demos.workflow import (
-    calendar_environment,
     finish_meeting,
     register_demo_booking,
 )
 from app.integrations.langgraph import LangGraphExecution
 from app.integrations.opening_documents import OpeningDocuments
+from app.integrations.opening_preview import PreviewGitHub
+from app.mcp_server import create_server as preparation_server
 from app.persistence.project_opening import ProjectOpeningRepository
-from app.preparation.deliveries import PreparationDeliveries
 from app.preparation.models import ExecutivePackage
+from app.project_opening.board import result_for
 from app.project_opening.conversation import OpeningConversation
 from app.project_opening.graph import build_opening_graph
+from app.project_opening.mcp import create_server as opening_server
 from app.project_opening.service import OpeningService
 
 COMPANY = "Empresa de prueba"
 EMAIL = "cliente@dashboard.example"
 TITLE = "Descubrimiento de necesidades"
 TEMPLATE = PROJECT_DIR / "agents/2. meeting assistant/templates/architecture.md"
-LOG = logging.getLogger(__name__)
+ARCHITECTS = {
+    "arquitecto-demo": "Alex Rivera",
+    "arquitecta-demo": "Daniela Mora",
+}
+BOARD_MEMBERS = {
+    "chair": "Presidencia",
+    "finance": "Finanzas",
+    "operations": "Operaciones",
+    "technology": "Tecnología",
+}
 
 
 def draft_rehearsal(state):
@@ -66,75 +73,58 @@ def draft_rehearsal(state):
     ).validate_sources({"transcript": transcript})
 
 
-class RehearsalGitHub:
-    """Deterministic provider receipts, isolated from live GitHub."""
-
-    @staticmethod
-    def ensure_repository(record):
-        name = f"{record['owner']}/{record['repository_name']}"
-        return {
-            "url": f"https://github.com/{name}",
-            "full_name": name,
-            "default_branch": "main",
-            "id": record["project_number"],
-        }
-
-    @staticmethod
-    def publish(record, files):
-        manifest = {
-            name: hashlib.sha256(data).hexdigest() for name, data in files.items()
-        }
-        sha = hashlib.sha1(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
-        return {"sha": sha, "url": f"{record['repository']['url']}/commit/{sha}"}
-
-    @staticmethod
-    def merge_initial_structure(record):
-        return {
-            "number": 1,
-            "url": f"{record['repository']['url']}/pull/1",
-            "merged": True,
-            "merge_sha": record["commit"]["sha"],
-        }
-
-    @staticmethod
-    def assign_architecture(record, body, template):
-        return {
-            "number": 1,
-            "url": f"{record['repository']['url']}/issues/1",
-            "title": "[Arquitectura] " + record["title"],
-            "assignee": record["architect"],
-            "assignment_pending": False,
-            "body_sha256": hashlib.sha256(body.encode()).hexdigest(),
-            "template_sha256": hashlib.sha256(template.encode()).hexdigest(),
-        }
-
-
 class ChatState(TypedDict, total=False):
     stage: str
-    access: dict
-    proposal: str
+    client_code: str
     slot: str
+    meet_url: str
+    proposed_day: str | None
     started: float
     case_id: str
     opening_session: str
+    opening_field: str
+    votes: dict
     confirmation: dict | None
     outcome: str
     reply: str
 
 
-class ChatInput(TypedDict):
+class ChatInput(TypedDict, total=False):
     text: str
+    vote: tuple[str, bool]
+
+
+def connect_calendar(portal, sessions, calendar_env):
+    agent = PROJECT_DIR / "agents/1. calendar assistant"
+    calendar = StdioServerParameters(
+        command=str(agent / ".venv/bin/python"),
+        args=["-m", "src.tools.calendar_mcp"],
+        cwd=agent,
+        env=calendar_env,
+    )
+    return sessions.enter_context(
+        portal.wrap_async_context_manager(Client(calendar, mode="legacy"))
+    )
 
 
 class DashboardFlow:
-    def __init__(self, runtime, registry, mailbox, url, saver):
+    def __init__(
+        self, runtime, registry, mailbox, saver, portal, sessions, calendar_env
+    ):
         self.runtime, self.store, self.mailbox = runtime, runtime.store, mailbox
         self.client = registry.create(COMPANY, EMAIL)
         self.directory = runtime.settings.mock_dir
         self.documents = OpeningDocuments(self.directory, TEMPLATE, self.store)
-        self.env = calendar_environment(runtime, url, mailbox)
+        self.portal = portal
+        self.calendar = connect_calendar(portal, sessions, calendar_env)
+        self.preparation = sessions.enter_context(
+            portal.wrap_async_context_manager(
+                Client(preparation_server(runtime.service, runtime), mode="legacy")
+            )
+        )
         repository = ProjectOpeningRepository(self.store)
-        provider = RehearsalGitHub()
+        self.preview = self.directory / "github-preview"
+        provider = PreviewGitHub(self.preview, handoff_contract=True)
 
         def direction(case_id):
             return repository.get(case_id)["approval_certificate"]
@@ -149,31 +139,46 @@ class DashboardFlow:
                 direction,
             )
         )
-        self.service = OpeningService(
+        service = OpeningService(
             repository, opening, self.documents.validate, direction
         )
-        self.conversation = OpeningConversation(
-            self.service, saver, owner="dashboard-rehearsal"
+        conversation = OpeningConversation(
+            service,
+            saver,
+            owner="dashboard-rehearsal",
+            find_user=lambda username: username if username in ARCHITECTS else None,
+        )
+        self.opening = sessions.enter_context(
+            portal.wrap_async_context_manager(
+                Client(
+                    opening_server(service, conversation=conversation), mode="legacy"
+                )
+            )
         )
         self.config = {"configurable": {"thread_id": "dashboard-chat"}}
 
-        graph = StateGraph(ChatState, context_schema=ChatInput)
         steps = {
-            "schedule": self.schedule,
+            "identify": self.identify,
+            "confirm_client": self.confirm_client,
             "verify": self.verify,
             "slot": self.slot,
             "confirm_slot": self.confirm_slot,
             "meeting": self.meeting,
             "review": self.review,
             "script": self.review_script,
+            "board": self.board,
             "direction": self.direction,
             "completed": self.completed,
         }
+        self.compile(saver, steps)
+
+    def compile(self, saver, steps):
+        graph = StateGraph(ChatState, context_schema=ChatInput)
         for name, step in steps.items():
             graph.add_node(name, step)
             graph.add_edge(name, END)
         graph.add_conditional_edges(
-            START, lambda state: state.get("stage", "schedule"), list(steps)
+            START, lambda state: state.get("stage", "identify"), list(steps)
         )
         self.graph = graph.compile(checkpointer=saver)
 
@@ -196,89 +201,153 @@ class DashboardFlow:
         artifact = (
             self.store.get(f"artifact:{case_id}:{revision}") if revision else None
         )
+        receipt = (
+            self.call(
+                self.opening, "obtener_handoff_arquitectura", expediente_id=case_id
+            )
+            if state.get("outcome") == "delivered"
+            else None
+        )
         return {
-            "stage": state.get("stage", "schedule"),
+            "stage": state.get("stage", "identify"),
             "reply": state.get(
-                "reply", "¿Para qué día y hora querés agendar con Stuart?"
+                "reply", "Indica tu código de cliente para agendar con Stuart."
             ),
+            "demo_client_code": self.client.client_code,
             "mail": messages,
             "case_id": case_id,
             "status": status.get("status"),
             "confirmation": state.get("confirmation"),
             "outcome": state.get("outcome"),
             "package": artifact["package"] if artifact else None,
+            "revision": revision,
+            "board": [
+                {
+                    "id": key,
+                    "name": name,
+                    "choice": state["votes"].get(key, {}).get("choice"),
+                }
+                for key, name in BOARD_MEMBERS.items()
+            ]
+            if "votes" in state
+            else None,
+            "architects": [
+                {"login": login, "name": name} for login, name in ARCHITECTS.items()
+            ]
+            if state.get("opening_field") == "architect"
+            else [],
             "handoffs": self.store.case_handoffs(case_id) if case_id else [],
-            "receipt": self.service.architecture_handoff(case_id)
-            if state.get("stage") == "completed"
-            and (self.store.get(f"opening:{case_id}") or {}).get("status")
-            == "delivered"
+            "receipt": receipt,
+            "issue_body": (self.preview / "architecture-issue.md").read_text(
+                encoding="utf-8"
+            )
+            if receipt
             else None,
         }
 
     def send(self, text):
+        if self.graph.get_state(self.config).values.get("stage") == "board":
+            raise ValueError("Registra cada voto desde el panel de la junta.")
         self.graph.invoke({}, self.config, context={"text": text.strip()})
         return self.snapshot()
 
-    def calendar(self, state, action, **arguments):
-        agent = PROJECT_DIR / "agents/1. calendar assistant"
-        result = subprocess.run(
-            [str(agent / ".venv/bin/python"), "-m", "demos.dashboard"],
-            cwd=agent,
-            env=self.env,
-            input=json.dumps(
-                {"action": action, "access": state.get("access", {}), **arguments}
-            ),
-            capture_output=True,
-            text=True,
-            timeout=40,
-            check=False,
-        )
-        if result.returncode:
-            LOG.error("Calendar tool %s failed: %s", action, result.stderr)
-            raise RuntimeError(
-                "Falló la herramienta de agenda. Revisa el servidor local."
-            )
-        payload = json.loads(result.stdout)
-        return payload["result"], payload["access"]
+    def vote(self, member, approve):
+        if self.graph.get_state(self.config).values.get("stage") != "board":
+            raise ValueError("La junta de prueba no está esperando votos.")
+        self.graph.invoke({}, self.config, context={"vote": (member, approve)})
+        return self.snapshot()
 
-    def schedule(self, state: ChatState, runtime: Runtime[ChatInput]):
-        result, access = self.calendar(
-            state, "start", client_code=self.client.client_code
+    def call(self, client, tool, **arguments):
+        result = self.portal.call(client.call_tool, tool, arguments, 40)
+        if result.is_error:
+            raise ValueError(result.content[0].text)
+        if result.structured_content is not None:
+            return result.structured_content
+        return json.loads(result.content[0].text)
+
+    def identify(self, state: ChatState, runtime: Runtime[ChatInput]):
+        result = self.call(
+            self.calendar,
+            "preparar_confirmacion_cliente",
+            codigo_transcrito=runtime.context["text"],
+        )
+        code = result["codigo_normalizado"]
+        return {
+            "stage": "confirm_client" if code else "identify",
+            "client_code": code,
+            "reply": result["respuesta_para_decir"],
+        }
+
+    def confirm_client(self, state: ChatState, runtime: Runtime[ChatInput]):
+        if not yes(runtime.context["text"]):
+            if runtime.context["text"].casefold().strip(" .") == "no":
+                return {
+                    "stage": "identify",
+                    "reply": "Vuelve a indicar tu código de cliente.",
+                }
+            return self.identify(state, runtime)
+        result = self.call(
+            self.calendar,
+            "iniciar_verificacion_cliente",
+            codigo_cliente=state["client_code"],
         )
         if result["estado"] != "code_sent":
-            return {"reply": "No se pudo enviar el código de prueba. Intenta de nuevo."}
+            return {
+                "stage": "identify",
+                "reply": "No se pudo enviar el código. Indica el código del cliente de prueba.",
+            }
         return {
             "stage": "verify",
-            "access": access,
-            "proposal": runtime.context["text"],
             "started": self.store.clock(),
             "reply": "Envié el código a la bandeja de prueba. Escríbelo aquí para verificar.",
         }
 
     def verify(self, state: ChatState, runtime: Runtime[ChatInput]):
         text = runtime.context["text"]
-        action = "resend" if text.casefold() == "reenviar" else "verify"
-        arguments = (
-            {"code": (re.search(r"\b\d{6}\b", text) or [text])[0]}
-            if action == "verify"
-            else {}
+        result = (
+            self.call(self.calendar, "reenviar_codigo_correo")
+            if text.casefold() == "reenviar"
+            else self.call(
+                self.calendar,
+                "validar_codigo_correo",
+                codigo=(re.search(r"\b\d{6}\b", text) or [text])[0],
+            )
         )
-        result, access = self.calendar(state, action, **arguments)
         if result["estado"] != "verified":
             return {
-                "access": access,
                 "reply": (
                     "Código reenviado a la bandeja."
                     if result["estado"] == "code_sent"
                     else "El código no se verificó. Revisa la bandeja o escribe «reenviar»."
                 ),
             }
-        return self._offer({**state, "access": access}, state["proposal"]) | {
-            "access": access
+        return {
+            "stage": "slot",
+            "reply": "Correo verificado. ¿Qué día y hora te sirven?",
         }
 
-    def _offer(self, state, text):
-        result, _ = self.calendar(state, "availability", text=text)
+    def _offer(self, text, known_day=None):
+        match = re.search(
+            r"(?P<day>\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{4})?|"
+            r"\d{1,2} de [a-záéíóú]+(?: de \d{4})?|(?:pasado )?mañana|hoy|"
+            r"lunes|martes|miércoles|jueves|viernes|sábado|domingo)"
+            r"\s+(?:que viene\s+)?(?:a las?\s+)?(?P<time>.+)",
+            text,
+            re.IGNORECASE,
+        )
+        if not match:
+            return {
+                "reply": "Escribe el día y la hora, por ejemplo «el lunes a las 10:30»."
+            }
+        return self.consult_slot(match["day"], match["time"].strip().rstrip("?!.,"))
+
+    def consult_slot(self, day, time):
+        result = self.call(
+            self.calendar,
+            "consultar_horarios",
+            fecha_solicitada=day,
+            hora_solicitada=time,
+        )
         slot = result.get("horario_solicitado", {}).get("inicio")
         return {
             "stage": "confirm_slot" if slot else "slot",
@@ -293,15 +362,21 @@ class DashboardFlow:
         }
 
     def slot(self, state: ChatState, runtime: Runtime[ChatInput]):
-        return self._offer(state, runtime.context["text"])
+        return self._offer(runtime.context["text"], state.get("proposed_day"))
 
     def confirm_slot(self, state: ChatState, runtime: Runtime[ChatInput]):
         text = runtime.context["text"]
         if text.casefold().strip(" .") == "no":
             return {"stage": "slot", "reply": "Propón otro día y hora."}
         if not yes(text):
-            return self._offer(state, text)
-        booked, _ = self.calendar(state, "book", slot=state["slot"])
+            return self._offer(text)
+        booked = self.call(
+            self.calendar,
+            "agendar_reunion",
+            inicio=state["slot"],
+            nombre="Cliente de prueba",
+            tema="Descubrimiento",
+        )
         if booked.get("estado") != "agendada":
             return {
                 "stage": "slot",
@@ -321,11 +396,9 @@ class DashboardFlow:
             {"project_id": "dashboard", "title": TITLE, "company": COMPANY},
             state["started"],
         )
-        self.calendar(state, "close")
         return {
             "stage": "meeting",
             "case_id": case_id,
-            "access": {},
             "reply": "Cita agendada. Para simular la reunión, escribe las necesidades del negocio, una por línea.",
         }
 
@@ -354,92 +427,154 @@ class DashboardFlow:
         }
 
     def review(self, state: ChatState, runtime: Runtime[ChatInput]):
-        if not yes(runtime.context["text"]):
-            return {
-                "reply": "La presentación sigue pendiente. Escribe «sí» al aprobar."
-            }
+        text = runtime.context["text"]
         case_id = state["case_id"]
-        current = self.runtime.service.get(case_id)["state"]
+        current = self.call(
+            self.preparation, "consultar_preparacion", expediente_id=case_id
+        )["state"]
         revision = current["revision"]
+        if not yes(text):
+            return self.edit_review(case_id, revision, "summary", text)
         if not current["package"].get("speaker_notes"):
-            self._stage_documents(case_id, current)
-            self.runtime.service.begin_review(case_id, revision)
-            self.runtime.service.review(case_id, revision, "approve")
+            self.call(
+                self.preparation,
+                "generar_archivos_presentacion",
+                expediente_id=case_id,
+                revision=revision,
+            )
+            self.approve_review(case_id, revision)
         return {
             "stage": "script",
             "reply": "Preparé el guion. Revísalo y escribe «sí» para entregar la revisión a Dirección.",
         }
 
-    def _stage_documents(self, case_id, state):
-        revision = state["revision"]
-        artifact = self.store.get(f"artifact:{case_id}:{revision}")
-        package = ExecutivePackage.model_validate(artifact["package"])
-        documents = artifact["documents"]
-        directory = self.directory / "presentation" / case_id / f"v{revision}"
-        directory.mkdir(parents=True, exist_ok=True)
-        styles = getSampleStyleSheet()
-        for name, text in {
-            "resumen.pdf": documents["executive-summary.md"],
-            "ficha.pdf": "\n".join(need.text for need in package.needs),
-            "presentacion.pdf": documents["presentation.md"],
-        }.items():
-            paragraphs = [
-                Paragraph(escape(line), styles["BodyText"])
-                for line in text.splitlines()
-                if line
-            ]
-            SimpleDocTemplate(str(directory / name)).build(paragraphs)
-        (directory / "transcripcion.md").write_text(
-            state["transcript"], encoding="utf-8"
+    def approve_review(self, case_id, revision):
+        self.call(
+            self.preparation,
+            "comenzar_revision",
+            expediente_id=case_id,
+            revision=revision,
         )
-        (directory / "presentacion.html").write_text(
-            '<!doctype html><meta charset="utf-8"><title>Presentación de prueba</title><pre>'
-            + escape(documents["presentation.md"])
-            + "</pre>",
-            encoding="utf-8",
-        )
-        files = [
-            {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-            for path in sorted(directory.iterdir())
-        ]
-        PreparationDeliveries(self.store).stage(
-            case_id, revision, files, source_directory=str(directory)
+        self.call(
+            self.preparation,
+            "revisar_preparacion",
+            expediente_id=case_id,
+            revision=revision,
+            decision="approve",
         )
 
-    def review_script(self, state: ChatState, runtime: Runtime[ChatInput]):
-        if not yes(runtime.context["text"]):
-            return {"reply": "El guion sigue pendiente. Escribe «sí» al aprobar."}
-        case_id = state["case_id"]
-        current = self.runtime.service.get(case_id)["state"]
-        revision = current["revision"]
-        if current["status"] != "ready_for_stage_2":
-            self.runtime.service.begin_review(case_id, revision)
-            self.runtime.service.review(case_id, revision, "approve")
-        self.documents.export_preparation(case_id, revision)
-        started = self.conversation.start()
-        result = self.conversation.respond(started["session_id"], case_id)
+    def edit_review(self, case_id, revision, field, text):
+        if text.casefold().strip(" .") == "no":
+            target = "resumen" if field == "summary" else "guion"
+            return {
+                "reply": f"La revisión sigue pendiente. Escribe el {target} revisado."
+            }
+        self.call(
+            self.preparation,
+            "actualizar_insumos",
+            expediente_id=case_id,
+            revision=revision,
+            cambios={field: text},
+        )
         return {
-            "stage": "direction",
-            "opening_session": started["session_id"],
-            "reply": result["question"],
+            "reply": "Guardé el ajuste. Revisa los insumos actualizados antes de aprobar."
         }
+
+    def review_script(self, state: ChatState, runtime: Runtime[ChatInput]):
+        text = runtime.context["text"]
+        case_id = state["case_id"]
+        current = self.call(
+            self.preparation, "consultar_preparacion", expediente_id=case_id
+        )["state"]
+        revision = current["revision"]
+        if not yes(text):
+            return self.edit_review(case_id, revision, "speaker_notes", text)
+        if current["status"] != "ready_for_stage_2":
+            self.approve_review(case_id, revision)
+        self.call(
+            self.preparation,
+            "exportar_paquete_aprobado",
+            expediente_id=case_id,
+            revision=revision,
+            directorio=str(self.directory),
+        )
+        started = self.call(self.opening, "iniciar_apertura_guiada")
+        self.call(
+            self.opening,
+            "responder_apertura_guiada",
+            sesion_id=started["session_id"],
+            respuesta=case_id,
+        )
+        return {
+            "stage": "board",
+            "opening_session": started["session_id"],
+            "votes": {},
+            "reply": "Dirección recibió los insumos aprobados. Registra el voto de cada integrante de la junta de prueba.",
+        }
+
+    def board(self, state: ChatState, runtime: Runtime[ChatInput]):
+        member, approve = runtime.context["vote"]
+        if member not in BOARD_MEMBERS:
+            raise ValueError("El integrante no pertenece a la junta de prueba.")
+        choice = "approve" if approve else "reject"
+        votes = state["votes"]
+        if member in votes:
+            if votes[member]["choice"] != choice:
+                raise ValueError("El voto de ese integrante ya quedó registrado.")
+            return {"reply": state["reply"]}
+        votes = {**votes, member: {"choice": choice}}
+        status = result_for({"members": BOARD_MEMBERS, "votes": votes})
+        if status == "open":
+            return {
+                "votes": votes,
+                "reply": f"Votos registrados: {len(votes)} de {len(BOARD_MEMBERS)}.",
+            }
+        result = self.call(
+            self.opening,
+            "responder_apertura_guiada",
+            sesion_id=state["opening_session"],
+            respuesta="sí" if status == "approved" else "no",
+        )
+        return {"stage": "direction", "votes": votes, **self.direction_result(result)}
 
     def direction(self, state: ChatState, runtime: Runtime[ChatInput]):
         session = state["opening_session"]
-        current = self.conversation.inspect(session)
+        current = self.call(
+            self.opening, "consultar_sesion_apertura", sesion_id=session
+        )
         if current["status"] == "step_pending":
             if runtime.context["text"].casefold() != "reanudar":
                 return {"reply": current["next_action"], "confirmation": None}
-            result = self.conversation.resume(session)
+            result = self.call(
+                self.opening, "reanudar_apertura_guiada", sesion_id=session
+            )
         else:
-            result = self.conversation.respond(session, runtime.context["text"])
+            result = self.call(
+                self.opening,
+                "responder_apertura_guiada",
+                sesion_id=session,
+                respuesta=runtime.context["text"],
+            )
+        return self.direction_result(result)
+
+    @staticmethod
+    def direction_result(result):
         if result["status"] == "waiting_for_answer":
             reply = "\n".join(filter(None, [result.get("error"), result["question"]]))
-            return {"reply": reply, "confirmation": result.get("summary")}
+            return {
+                "reply": reply,
+                "opening_field": result.get("field", ""),
+                "confirmation": result.get("summary"),
+            }
         if result["status"] == "step_pending":
-            return {"reply": result["next_action"], "confirmation": None}
+            return {
+                "reply": result["next_action"],
+                "opening_field": "",
+                "confirmation": None,
+            }
         return {
             "stage": "completed",
+            "opening_field": "",
             "outcome": result["status"],
             "confirmation": None,
             "reply": {

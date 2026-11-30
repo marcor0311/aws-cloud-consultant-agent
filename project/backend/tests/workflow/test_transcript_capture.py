@@ -16,6 +16,7 @@ from app.cli import workflow as workflow_cli
 from app.integrations.ai.chatgpt_preparer import ChatGPTPreparer
 from app.integrations.ai.oauth import private_json
 from app.integrations.ai.plan_session import PlanSession
+from app.integrations.errors import ConfigurationError
 from app.integrations.google_workspace import GoogleWorkspace
 from app.integrations.langgraph import LangGraphExecution
 from app.integrations.mcp_http import BearerProtectedMCP
@@ -269,7 +270,9 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                 assert text in json.loads(body["input"][0]["content"])["transcript"]
                 assert "OLD-CATALOG" not in request.content.decode()
                 assert body["store"] is False and body["stream"] is True
-                assert "max_output_tokens" not in body and "background" not in body
+                assert body["max_output_tokens"] == 6000
+                assert body["reasoning"] == {"effort": "low"}
+                assert "background" not in body
                 assert other.open_preparation(case)["status"] == "processing"
                 events = [
                     {
@@ -411,6 +414,24 @@ def test_authenticated_api_queues_then_worker_preserves_speakers_after_restart(
                         ]
                     )
                 assert len(inference_requests) == 2
+                inference_events = [
+                    e
+                    for e in other.store.case_events(case)
+                    if e["kind"] == "preparation.inference_finished"
+                ]
+                preparer = drafter.side_effect
+                last_state = drafter.call_args.args[0]
+                preparer.max_attempts = 2
+                assert preparer(last_state) == package
+                with pytest.raises(
+                    ConfigurationError, match="chatgpt_preparation_budget_exhausted"
+                ):
+                    preparer({**last_state, "feedback": "Otra corrección"})
+                assert len(inference_requests) == 2
+                assert len(inference_events) == 2
+                assert all(
+                    e["payload"]["status"] == "completed" for e in inference_events
+                )
                 drafter.reset_mock()
                 drafter.side_effect = None
                 drafter.return_value = package

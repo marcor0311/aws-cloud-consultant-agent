@@ -2,26 +2,62 @@
 
 ## Operación de agentes
 
-Desde la raíz, ejecuta `make dashboard-e2e` y abre
+### Presentación en vivo
+
+Inicia `make backend` y `make workflow` en terminales separadas, con el
+PostgreSQL y las credenciales privadas del proyecto. Para la generación
+autorizada durante la presentación, inicia el worker con
+`WORKFLOW_INFERENCE_ENABLED=1 make workflow`. Asegúrate de tener la sesión de
+ChatGPT autorizada y el capturador de transcripción de Meet preparado.
+
+Ejecuta `make dashboard-e2e` y abre
+[Operación de agentes](http://127.0.0.1:8765/operacion-agentes/). Si el puerto está ocupado, usa
+`make dashboard-e2e DASHBOARD_PORT=8766` y abre el dashboard en el 8766. Indica el código de un cliente ya registrado, confirma el
+código recibido por Gmail y describe el horario en el chat. Ollama local
+interpreta el día y la hora con el modelo de `DASHBOARD_OLLAMA_MODEL`
+(`qwen3:1.7b-q4_K_M` por defecto). El MCP comprueba ese horario en Google
+Calendar y el usuario confirma la cita. Inicia Ollama en localhost:11434 y
+ten preparado el modelo local antes del recorrido. El dashboard
+muestra el enlace a la reunión real de Google Meet. Al finalizar la reunión,
+la transcripción capturada alimenta el worker. En el panel del expediente
+puedes descargar los documentos y aprobar la revisión vigente.
+
+Usa `make dashboard-e2e CASE=<id>` para retomar un expediente registrado. El
+dashboard muestra los traspasos guardados en PostgreSQL. Continúa la apertura,
+la junta de Slack, GitHub y las etapas siguientes con las herramientas
+operativas de sus agentes.
+
+### Ensayo sin proveedores externos
+
+Desde la raíz, ejecuta `make dashboard-offline` y abre
 [el dashboard 2D](http://127.0.0.1:8765/operacion-agentes/). Usa los entornos
 de `make setup-backend` y `make setup-agent`. Si el servidor estático de la
 oficina ya usa el puerto 8765, ciérralo antes de iniciar el ensayo.
 
-1. Escribe el día y la hora de la reunión, por ejemplo «el lunes a las 10:30».
-   La agenda usa la hora de Costa Rica. Copia el código de la bandeja al chat
-   y confirma la cita cuando el agente ofrezca el espacio.
-2. Después de agendar, escribe las necesidades del cliente, una por línea.
-   Abre **Insumos para revisión** en **Traspasos**. Confirma primero la presentación y luego
-   el guion para entregar la revisión a Dirección.
-3. Registra la decisión de prueba, la posición en cola, el presupuesto en USD y
-   un usuario ficticio de GitHub. Confirma el resumen y abre **Recibo de
-   Arquitectura** para comprobar el issue, la revisión e identidad del expediente.
+1. Escribe y confirma el código de cliente visible en el chat. Copia el OTP de la
+   **Bandeja de prueba**, pide el día y la hora de la reunión y pulsa **Confirmar cita**
+   cuando el agente ofrezca el espacio. La hora es de Costa Rica. La invitación
+   aparece en la bandeja después de confirmar.
+2. Escribe una o dos necesidades del cliente para simular la reunión. El agente
+   genera los insumos y abre su vista de revisión. Puedes escribir el resumen
+   revisado o, al pasar a su revisión, el guion revisado. Pulsa **Aprobar presentación**
+   y luego **Aprobar guion y entregar** para enviar la revisión a Dirección.
+3. Registra cuatro votos **Sí** en la junta de prueba. Indica la posición en cola
+   y el presupuesto en USD, selecciona un arquitecto disponible y confirma la
+   apertura. El **Recibo de Arquitectura** muestra el repositorio de prueba y
+   permite abrir el contenido completo del issue asignado.
+
+El dashboard y LiveKit consumen las mismas herramientas MCP de agenda.
+Para preparación y apertura, el dashboard invoca los servidores MCP existentes
+sobre el expediente de prueba. La voz operativa sigue disponible con `make agent`
+y su configuración autorizada. El ensayo visual ejecuta el recorrido por texto.
 
 El ensayo usa LangGraph, archivos y SQLite locales. El código y la invitación
 se muestran en la bandeja de prueba. La transcripción se genera a partir del
 texto del chat. Las necesidades se citan literalmente. El presupuesto y el plazo
 quedan por confirmar en los insumos. Calendar, correo, Meet, Slack y GitHub son
-simulados. Cada arranque inicia un expediente nuevo. `make test-e2e` ejecuta este
+simulados. El repositorio, los documentos y el issue de prueba se materializan en
+archivos locales. Cada arranque inicia un expediente nuevo. `make test-e2e` ejecuta este
 recorrido con Chromium y el recorrido offline de LiveKit.
 
 El mapa de escritorio abarca las seis etapas. Selecciona un nodo y pulsa

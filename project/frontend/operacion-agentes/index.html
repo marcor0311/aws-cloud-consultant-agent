@@ -3,29 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f7fb">
+  <meta name="theme-color" content="#f5f5f7">
   <title>Operación de agentes</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="../src/operations.css">
   <script type="module" src="../src/rehearsal.js"></script>
 </head>
 <body>
   <main class="frame">
-    <header class="page-header">
-      <h1>Operación de agentes</h1>
-      <span id="mode" class="mode">Mapa del proceso</span>
-      <span class="case-state" id="rehearsal-case" role="status"></span>
-    </header>
-
+    <span class="case-state" id="rehearsal-case" role="status"></span>
     <section class="surface workflow" aria-labelledby="workflow-title">
       <div class="section-heading map-heading">
-        <h2 id="workflow-title">Mapa de colaboración</h2>
-        <div class="legend" aria-label="Estados del mapa">
-          <span><i class="legend-active"></i>Agente activo</span>
-          <span><i class="legend-wait"></i>Espera a una persona</span>
-          <span><i class="legend-done"></i>Traspaso registrado</span>
-        </div>
+        <h1 id="workflow-title">Mapa de colaboración</h1>
       </div>
       <svg id="map" viewBox="0 0 1200 333" role="group" aria-label="Etapas del proceso"></svg>
       <div id="human-task" class="human-task" hidden>
@@ -34,14 +22,16 @@
       </div>
       <section class="stage-detail" id="stage-detail" aria-labelledby="detail-stage">
         <div class="detail-heading">
-          <div><h3 id="detail-stage"></h3><p id="detail-owner"></p></div>
-          <button id="walkthrough-toggle" type="button" aria-controls="walkthrough" aria-expanded="false">Ver recorrido</button>
+          <p><strong id="detail-stage"></strong> <span id="detail-owner"></span></p>
+          <button id="walkthrough-toggle" type="button" aria-controls="walkthrough" aria-expanded="false">Ver detalle</button>
         </div>
-        <div class="detail-grid">
-          <div><h4>Revisión humana</h4><p id="detail-review"></p></div>
-          <div><h4>Entrega</h4><p id="detail-output"></p></div>
+        <div id="walkthrough" class="walkthrough-panel" hidden>
+          <div class="detail-grid">
+            <div><h4>Revisión humana</h4><p id="detail-review"></p></div>
+            <div><h4>Entrega</h4><p id="detail-output"></p></div>
+          </div>
+          <ol id="walkthrough-steps" class="walkthrough"></ol>
         </div>
-        <ol id="walkthrough" class="walkthrough" hidden></ol>
       </section>
     </section>
 
@@ -53,28 +43,50 @@
           <h2 id="rehearsal-title">Chat del expediente</h2>
           <span class="muted" id="rehearsal-speaker"></span>
         </div>
+        <p id="rehearsal-client" class="demo-code" hidden>Código de cliente para el ensayo <code id="rehearsal-client-code"></code></p>
         <div id="rehearsal-chat" role="log" aria-live="polite" aria-label="Conversación"></div>
+        <section id="rehearsal-board" class="confirmation" aria-labelledby="board-title" hidden>
+          <h3 id="board-title">Junta directiva de prueba</h3>
+          <p id="rehearsal-vote-count" role="status"></p>
+          <ul id="rehearsal-votes" class="vote-list"></ul>
+        </section>
+        <form id="rehearsal-assignment" class="confirmation" hidden>
+          <label for="rehearsal-architect">Arquitecto disponible</label>
+          <select id="rehearsal-architect" required></select>
+          <button type="submit">Seleccionar arquitecto</button>
+        </form>
         <section id="rehearsal-confirmation" class="confirmation" aria-labelledby="confirmation-title" hidden>
           <h3 id="confirmation-title">Apertura por confirmar</h3>
           <dl id="rehearsal-plan"></dl>
         </section>
         <form id="rehearsal-form">
-          <label for="rehearsal-message">Mensaje</label>
-          <textarea id="rehearsal-message" rows="2" maxlength="10000" required></textarea>
-          <div class="compose-actions">
-            <p id="rehearsal-error" role="alert" hidden></p>
-            <button id="rehearsal-send" type="submit">Enviar <span aria-hidden="true">↗</span></button>
-          </div>
+          <label for="rehearsal-message" class="visually-hidden">Mensaje</label>
+          <textarea id="rehearsal-message" rows="1" maxlength="10000" required></textarea>
+          <button id="rehearsal-send" type="submit">Enviar <span aria-hidden="true">↗</span></button>
+          <button id="rehearsal-approve" type="button" hidden></button>
         </form>
+        <p id="rehearsal-error" role="alert" hidden></p>
+        <p id="rehearsal-progress" role="status" hidden></p>
       </section>
 
-      <aside class="side-panel" aria-label="Información del expediente">
-        <section class="surface info" aria-labelledby="mail-title">
-          <div class="section-heading"><h2 id="mail-title">Bandeja de prueba</h2></div>
+      <aside class="surface side-panel" aria-label="Información del expediente">
+        <section id="rehearsal-live-panel" class="info" aria-labelledby="live-title" hidden>
+          <h2 id="live-title">Estado del expediente</h2>
+          <p id="rehearsal-live-status" role="status"></p>
+          <a id="rehearsal-meet" class="meet-link" target="_blank" rel="noopener" hidden>Abrir Google Meet ↗</a>
+          <ul id="rehearsal-documents" class="records"></ul>
+        </section>
+        <section id="rehearsal-activity" class="info agent-activity" aria-labelledby="activity-title" hidden>
+          <h2 id="activity-title">Actividad <span id="rehearsal-activity-agent" class="muted"></span></h2>
+          <p id="rehearsal-activity-empty" class="muted">A la espera del primer evento.</p>
+          <ol id="rehearsal-events" role="log" aria-label="Pasos de la operación" aria-live="polite"></ol>
+        </section>
+        <section id="rehearsal-mail-panel" class="info" aria-labelledby="mail-title">
+          <h2 id="mail-title">Bandeja de prueba</h2>
           <ul id="rehearsal-mail" class="records"></ul>
         </section>
-        <section class="surface info" aria-labelledby="handoff-title">
-          <div class="section-heading"><h2 id="handoff-title">Traspasos</h2></div>
+        <section class="info" aria-labelledby="handoff-title">
+          <h2 id="handoff-title">Traspasos</h2>
           <ul id="rehearsal-handoffs" class="records"></ul>
           <details id="rehearsal-review" hidden>
             <summary>Insumos para revisión</summary>
@@ -83,6 +95,10 @@
           <details id="rehearsal-receipt" hidden>
             <summary>Recibo de Arquitectura</summary>
             <dl id="rehearsal-delivery"></dl>
+            <details>
+              <summary>Ver contenido del issue</summary>
+              <pre id="rehearsal-issue"></pre>
+            </details>
           </details>
         </section>
       </aside>

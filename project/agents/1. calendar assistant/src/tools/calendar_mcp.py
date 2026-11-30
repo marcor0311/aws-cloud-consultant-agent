@@ -8,6 +8,7 @@ import sys
 import uuid
 from datetime import date, datetime, time, timedelta
 
+from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 from mcp.server.mcpserver import MCPServer
 
@@ -202,28 +203,44 @@ def consultar_horarios(
     correo_confirmado = correo_confirmado or _access.email
     now = datetime.now(TIME_ZONE).replace(second=0, microsecond=0)
     horizon_end = now + BOOKING_HORIZON
-    requested_day = None
-    if fecha_solicitada.strip():
-        requested_day = _parse_requested_date(fecha_solicitada, now)
-        if not now.date() <= requested_day <= horizon_end.date():
-            raise ValueError("La fecha debe estar dentro de los próximos 14 días.")
+    try:
+        requested_day = None
+        if fecha_solicitada.strip():
+            requested_day = _parse_requested_date(fecha_solicitada, now)
+            if not now.date() <= requested_day <= horizon_end.date():
+                raise ValueError("La fecha debe estar dentro de los próximos 14 días.")
 
-    if hora_solicitada.strip() and requested_day is None:
-        raise ValueError("Primero hace falta saber qué fecha quiere consultar.")
+        if hora_solicitada.strip() and requested_day is None:
+            raise ValueError("Primero hace falta saber qué fecha quiere consultar.")
 
-    requested_time = (
-        _parse_requested_time(hora_solicitada) if hora_solicitada.strip() else None
-    )
+        requested_time = (
+            _parse_requested_time(hora_solicitada) if hora_solicitada.strip() else None
+        )
+    except ValueError as error:
+        return {"estado": "horario_invalido", "error": str(error)}
     correo_confirmado = _require_confirmed_email(correo_confirmado)
-    service = _calendar_service()
-    if evento_a_reagendar:
-        _get_manageable_event(service, evento_a_reagendar, correo_confirmado, now)
-        busy = _busy_except_event(service, now, horizon_end, evento_a_reagendar)
-    elif existing := next(_future_meetings(service, correo_confirmado, now), None):
-        # Offer the existing initial meeting before spending turns on new slots.
-        return _existing_meeting_result(existing)
-    else:
-        busy = _get_busy_intervals(service, now, horizon_end)
+    try:
+        service = _calendar_service()
+        if evento_a_reagendar:
+            _get_manageable_event(service, evento_a_reagendar, correo_confirmado, now)
+            busy = _busy_except_event(service, now, horizon_end, evento_a_reagendar)
+        elif existing := next(_future_meetings(service, correo_confirmado, now), None):
+            # Offer the existing initial meeting before spending turns on new slots.
+            return _existing_meeting_result(existing)
+        else:
+            busy = _get_busy_intervals(service, now, horizon_end)
+    except RefreshError as error:
+        details = next((arg for arg in error.args if isinstance(arg, dict)), {})
+        if details.get("error") != "invalid_grant":
+            raise
+        logger.warning(
+            "Google Calendar rechazó la renovación de OAuth (invalid_grant)."
+        )
+        return {
+            "estado": "calendario_requiere_autorizacion",
+            "error": "Google Calendar requiere autorización. Ejecuta «make calendar-auth» "
+            "y vuelve a enviar el horario.",
+        }
     days = (
         [requested_day]
         if requested_day

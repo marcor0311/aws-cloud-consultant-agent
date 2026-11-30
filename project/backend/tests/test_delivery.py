@@ -1535,6 +1535,17 @@ def test_report_revision_approval_and_close(
                 "approval_reference": "Decisión ficticia del recorrido de informe",
             },
         )
+        inference = {
+            "model": "gpt-6.2-sol",
+            "status": "completed",
+            "usage": {"output_tokens": 220},
+        }
+        workflow.event(
+            "preparation-attempt:finished",
+            case_id,
+            "preparation.inference_finished",
+            inference,
+        )
         workflow.phase(case_id, "stage-1", manager)
         parent = workflow.start_work(case_id, "stage-1", manager, "human")
         clock[0] += 5
@@ -1762,6 +1773,9 @@ def test_report_revision_approval_and_close(
                 "tools/call",
                 {"name": "generar_informe", "arguments": {"entrada": request}},
             )["structuredContent"]
+            assert [e["payload"] for e in generated["preparation_inference"]] == [
+                inference
+            ]
             report = generated["report"]
 
             def wire_decide(action, **extra):

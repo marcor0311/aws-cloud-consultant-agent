@@ -151,6 +151,88 @@ def create_server(service, runtime=None):
         server.tool()(registrar_archivos_presentacion)
         server.tool()(guardar_guion_revisado)
 
+        if runtime and runtime.settings.mode == "mock":
+
+            @server.tool()
+            def generar_archivos_presentacion(
+                expediente_id: str, revision: int
+            ) -> dict:
+                """Exporta y registra los archivos de la revisión pendiente del ensayo."""
+                from app.integrations.insumos_export import export_insumos
+                from app.preparation.processing import ProcessedMeeting
+
+                state = call(service.get, expediente_id)["state"]
+                if (
+                    state["status"] != "awaiting_review"
+                    or state["revision"] != revision
+                    or state["package"].get("speaker_notes")
+                ):
+                    raise ToolError(
+                        "Seleccionar la revisión de presentación pendiente."
+                    )
+                package = ExecutivePackage.model_validate(state["package"])
+                project = next(
+                    (
+                        project
+                        for project in service.store.project_list(service.manager_id)
+                        if project["case_id"] == expediente_id
+                        and project["is_fictitious"]
+                    ),
+                    None,
+                )
+                if project is None:
+                    raise ToolError("El expediente debe pertenecer al ensayo.")
+                needs = [item.text for item in package.needs]
+                scope = "\n".join(needs) or "Por confirmar"
+                content = ProcessedMeeting(
+                    title=project["title"],
+                    summary=package.summary,
+                    objective=scope,
+                    scope=scope,
+                    needs=needs,
+                    requirements=[item.text for item in package.requirements],
+                    integrations=[],
+                    restrictions=[],
+                    budget=package.budget.text,
+                    timeline=package.timeline.text,
+                    risks=[item.text for item in package.risks],
+                    decisions=[],
+                    presentation=package.presentation,
+                )
+                directory = (
+                    runtime.settings.mock_dir
+                    / "presentation"
+                    / expediente_id
+                    / f"v{revision}"
+                )
+                existing = service.store.get(
+                    f"presentation-files:{expediente_id}:{revision}"
+                )
+                if existing:
+                    return registrar_archivos_presentacion(
+                        expediente_id, revision, existing["files"], str(directory)
+                    )
+                transcript, insumos = content.corporate_insumos(
+                    expediente_id, state["transcript"], is_synthetic=True
+                )
+                manifest = call(
+                    export_insumos,
+                    transcript,
+                    insumos,
+                    directory,
+                    transcript_text=state["transcript"],
+                    include_sources=False,
+                )
+                return registrar_archivos_presentacion(
+                    expediente_id,
+                    revision,
+                    [
+                        {"name": filename, "sha256": digest}
+                        for filename, digest in manifest["files"].items()
+                    ],
+                    str(directory),
+                )
+
     @server.tool()
     def revisar_preparacion(
         expediente_id: str, decision: str, comentarios: str = "", revision: int = 0

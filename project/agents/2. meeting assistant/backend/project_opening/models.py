@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
+from app.preparation.deliveries import SCRIPT_NAME
 from app.preparation.processing import CORPORATE_FILENAMES
 
 PREFIX = "AWS Cloud Consulting Project"
@@ -96,8 +97,12 @@ class OpeningRequest(Input):
 
     @model_validator(mode="after")
     def unique_files(self, info: ValidationInfo):
-        if len(self.files) == 5 and {f.name for f in self.files} == set(
-            CORPORATE_FILENAMES
+        names = [file.name for file in self.files]
+        unique_names = set(names)
+        corporate_names = set(CORPORATE_FILENAMES)
+        if len(names) == len(unique_names) and unique_names in (
+            corporate_names,
+            corporate_names | {SCRIPT_NAME},
         ):
             slug(self.company)
             return self
@@ -116,14 +121,12 @@ class OpeningRequest(Input):
             raise ValueError(
                 "Las nuevas aperturas requieren seis archivos, incluido speaker-notes.md aprobado."
             )
-        names = [f.name for f in self.files]
-        if len(set(names)) != len(names) or not any(
+        if len(unique_names) != len(names) or not any(
             name.endswith(".md") for name in names
         ):
             raise ValueError("Se requieren insumos distintos, con transcripción.")
         if len(names) == 6 and (
-            "speaker-notes.md" not in names
-            or sum(name.endswith(".md") for name in names) != 2
+            SCRIPT_NAME not in names or sum(name.endswith(".md") for name in names) != 2
         ):
             raise ValueError(
                 "Se requieren transcripción y speaker-notes.md como archivos distintos."

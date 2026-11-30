@@ -35,6 +35,8 @@ class WorkflowSettings:
     post_call_dir: Path | None = None
     transcript_token: str = ""
     documents_dir: Path | None = None
+    preparation_max_output_tokens: int = 6000
+    preparation_max_attempts: int = 3
 
     @classmethod
     def from_environment(cls):
@@ -73,6 +75,20 @@ class WorkflowSettings:
                 if database.startswith("postgresql+")
                 else str(project_path("data/preparation.sqlite3"))
             )
+        inference_enabled = os.getenv("WORKFLOW_INFERENCE_ENABLED", "0") == "1"
+        if mode == "live" and provider == "chatgpt" and inference_enabled:
+            if not database.startswith("postgresql+") or not checkpoint.startswith(
+                "postgresql://"
+            ):
+                raise ValueError(
+                    "La generación ChatGPT en vivo requiere PostgreSQL para el expediente y sus checkpoints."
+                )
+        max_tokens = int(os.getenv("WORKFLOW_PREPARATION_MAX_OUTPUT_TOKENS", "6000"))
+        max_attempts = int(os.getenv("WORKFLOW_PREPARATION_MAX_ATTEMPTS", "3"))
+        if max_tokens < 16 or max_attempts < 1:
+            raise ValueError(
+                "La preparación requiere al menos 16 tokens de salida y un intento."
+            )
         token_path = os.getenv("WORKFLOW_GOOGLE_TOKEN_FILE", "").strip()
         return cls(
             database_url=database,
@@ -84,8 +100,10 @@ class WorkflowSettings:
             ),
             manager_token=os.getenv("WORKFLOW_MANAGER_TOKEN", ""),
             openai_key=os.getenv("OPENAI_API_KEY", ""),
-            openai_model=os.getenv("WORKFLOW_OPENAI_MODEL", ""),
-            inference_enabled=os.getenv("WORKFLOW_INFERENCE_ENABLED", "0") == "1",
+            openai_model=os.getenv("WORKFLOW_OPENAI_MODEL", "gpt-6.2-sol"),
+            inference_enabled=inference_enabled,
+            preparation_max_output_tokens=max_tokens,
+            preparation_max_attempts=max_attempts,
             preparation_provider=provider,
             slack_token=os.getenv("SLACK_BOT_TOKEN", ""),
             slack_user_id=os.getenv("SLACK_EM_USER_ID", ""),

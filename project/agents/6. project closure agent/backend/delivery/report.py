@@ -35,6 +35,7 @@ def case_result(row):
         "report": row["report"],
         "error": row["error"],
         "metrics": snapshot["metrics"],
+        "preparation_inference": snapshot.get("preparation_inference", []),
         "closure_blockers": snapshot["closure_blockers"],
         "captured_at": snapshot["captured_at"],
         "measurement_review": snapshot.get("measurement_review"),

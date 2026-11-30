@@ -136,9 +136,10 @@ class CaseReportSources:
             and engineering["intake"]["is_fictitious"]
         ):
             blockers.append("El expediente está identificado como ficticio.")
+        events = self.store.case_events(request.case_id)
         decisions = [
             {"id": e["id"], "kind": e["kind"], "at": e["at"], "payload": e["payload"]}
-            for e in self.store.case_events(request.case_id)
+            for e in events
             if e["kind"]
             in {
                 "process.transition",
@@ -172,6 +173,12 @@ class CaseReportSources:
             "measurements": recorded,
             "measurement_review": reconciliation_status(recorded),
             "decisions": decisions,
+            "preparation_inference": [
+                event
+                for event in events
+                if event["kind"]
+                in {"preparation.inference_started", "preparation.inference_finished"}
+            ],
             "sources": sources,
             "closure_blockers": list(dict.fromkeys(blockers)),
         }

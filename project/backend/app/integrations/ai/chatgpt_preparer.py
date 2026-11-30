@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from uuid import uuid4
 
 import httpx
 from openai import APIError, OpenAI
@@ -25,16 +26,41 @@ def generation_key(state):
 
 
 class ChatGPTPreparer:
-    def __init__(self, session, model, store, *, allow_inference=False):
+    def __init__(
+        self,
+        session,
+        model,
+        store,
+        *,
+        allow_inference=False,
+        max_output_tokens=6000,
+        max_attempts=3,
+    ):
         self.session, self.model, self.store = session, model, store
         self.allow_inference = allow_inference
+        self.max_output_tokens = max_output_tokens
+        self.max_attempts = max_attempts
 
     def __call__(self, state):
         if not self.allow_inference:
             raise ConfigurationError("real_inference_requires_explicit_activation")
         if not self.model:
             raise ConfigurationError("configure_workflow_model")
+        case_id = state["case_id"]
         key = generation_key(state)
+        with self.store.lock(f"preparation-inference:{case_id}"):
+            saved = self.store.get(key)
+            if saved and saved.get("package"):
+                return ProcessedMeeting.model_validate(saved["package"])
+            attempts = sum(
+                event["kind"] == "preparation.inference_started"
+                for event in self.store.case_events(case_id)
+            )
+            if attempts >= self.max_attempts:
+                raise ConfigurationError("chatgpt_preparation_budget_exhausted")
+            return self._generate(state, key)
+
+    def _generate(self, state, key):
         try:
             if callable(self.session):
                 self.session = self.session()
@@ -59,12 +85,31 @@ class ChatGPTPreparer:
             http_client=self.session.client,
             max_retries=0,
         )
-        parts, completed = {}, None
+        case_id = state["case_id"]
+        attempt_id = uuid4().hex
+        receipt = {
+            "case_id": case_id,
+            "attempt_id": attempt_id,
+            "generation_key": key,
+            "revision": state.get("revision", 0) + 1,
+            "model": self.model,
+            "reasoning_effort": "low",
+            "max_output_tokens": self.max_output_tokens,
+            "authentication": "chatgpt_plan_oauth",
+            "api_key_fallback": False,
+        }
+        self.store.event(
+            f"{attempt_id}:started", case_id, "preparation.inference_started", receipt
+        )
+        parts, response = {}, None
+        status = "failed"
         try:
             with client.responses.create(
                 model=self.model,
                 store=False,
                 stream=True,
+                reasoning={"effort": "low"},
+                max_output_tokens=self.max_output_tokens,
                 instructions=PROCESSOR_INSTRUCTIONS,
                 input=[
                     {
@@ -96,38 +141,47 @@ class ChatGPTPreparer:
                         parts[index] = parts.get(index, "") + event.delta
                     elif event.type == "response.output_text.done":
                         parts[index] = event.text
-                    elif (
-                        event.type == "response.completed"
-                        and event.response.status == "completed"
-                    ):
-                        completed = event.response
                     elif event.type in {
+                        "response.completed",
                         "response.failed",
                         "response.incomplete",
-                        "error",
                     }:
-                        raise ConfigurationError("chatgpt_preparation_incomplete")
+                        response = event.response
+                        break
+                    elif event.type == "error":
+                        raise ConfigurationError("chatgpt_preparation_unavailable")
+            if response is None or response.status != "completed":
+                status = response.status if response else "incomplete"
+                raise ConfigurationError("chatgpt_preparation_incomplete")
+            try:
+                package = ProcessedMeeting.model_validate_json(
+                    "".join(parts[i] for i in sorted(parts))
+                )
+            except ValueError:
+                status = "invalid_output"
+                raise ConfigurationError("model_output_or_citations_invalid") from None
+            status = "completed"
         except (APIError, httpx.HTTPError):
             raise ConfigurationError("chatgpt_preparation_unavailable") from None
-        if completed is None:
-            raise ConfigurationError("chatgpt_preparation_incomplete")
-        try:
-            package = ProcessedMeeting.model_validate_json(
-                "".join(parts[i] for i in sorted(parts))
+        finally:
+            if response and response.incomplete_details:
+                receipt["incomplete_reason"] = response.incomplete_details.reason
+            receipt.update(
+                status=status,
+                response_id=response.id if response else None,
+                usage=response.usage.model_dump()
+                if response and response.usage
+                else None,
             )
-        except ValueError:
-            raise ConfigurationError("model_output_or_citations_invalid") from None
+            self.store.event(
+                f"{attempt_id}:finished",
+                case_id,
+                "preparation.inference_finished",
+                receipt,
+            )
         self.store.put(
             key,
             "preparation_inference",
-            {
-                "case_id": state["case_id"],
-                "status": "completed",
-                "response_id": completed.id,
-                "model": self.model,
-                "usage": completed.usage.model_dump() if completed.usage else None,
-                "authentication": "chatgpt_plan_oauth",
-                "api_key_fallback": False,
-            },
+            {**receipt, "package": package.model_dump(mode="json")},
         )
         return package
