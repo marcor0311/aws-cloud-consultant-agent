@@ -39,14 +39,14 @@ flowchart TB
 **Entrada:**
 
 - **Agendamiento:** solicitud del cliente, correo y disponibilidad para la reunión inicial.
-- **Preparación:** transcripción y notas de la reunión, sin comparar otros proyectos.
+- **Preparación:** transcripción completa de la reunión y notas, si están disponibles.
 
 **Entrega:** reunión inicial confirmada; resumen ejecutivo, presentación y transcripción PDF limpia aprobados por el Engagement Manager para presentar a dirección ejecutiva.
 
 **Funcionalidades:**
 
 - [ ] **Agendamiento:** verificar el registro y el código por correo, consultar disponibilidad y confirmar la reunión; gestionar cancelaciones y reprogramaciones, y remitir al asesor a quienes no estén registrados.
-- [ ] **Preparación ejecutiva:** procesar la transcripción completa de Stuart y generar exactamente tres entregables: resumen ejecutivo, presentación y transcripción PDF limpia. El resumen y la presentación incluyen objetivo, problema, alcance, necesidades, requisitos, integraciones, restricciones, presupuesto, plazos, riesgos y decisiones de la reunión. No añadir descubrimiento, preguntas nuevas, comparaciones ni guion.
+- [ ] **Preparación ejecutiva:** procesar la transcripción completa de Stuart y las notas disponibles para generar exactamente tres entregables: resumen ejecutivo, presentación y transcripción PDF limpia. El resumen y la presentación incluyen objetivo, problema, alcance, necesidades, requisitos, integraciones, restricciones, presupuesto, plazos, riesgos y decisiones de la reunión. No añadir descubrimiento, preguntas nuevas, comparaciones ni guion.
 
 ## 2. Aprobación y apertura del proyecto
 
