@@ -58,6 +58,39 @@ def _ask(question, error=None):
     return interrupt({**question, "error": error} if error else question)
 
 
+def _usd(text):
+    # Approved inputs write amounts in Spanish: USD 3.000 or USD 3.000,50.
+    return Decimal(text.replace(".", "").replace(",", "."))
+
+
+def cloud_budget_from_text(budget):
+    """Read the AWS consumption from Agent 1's approved budget text, when it states it.
+
+    Packages generated before cloud_budget existed say it in prose, for example
+    "USD 6.000 para consumo AWS (USD 3.000 al mes)". Nothing is inferred beyond it.
+    """
+    if not isinstance(budget, str):
+        return None
+    found = re.search(
+        r"USD\s*([0-9][0-9.,]*)\s*(?:para|de)\s*(?:el\s*)?consumo\s*(?:de\s*)?AWS"
+        r"\s*\(\s*USD\s*([0-9][0-9.,]*)\s*(?:al|por)\s*mes\s*\)",
+        budget,
+        re.IGNORECASE,
+    )
+    if not found:
+        return None
+    total, monthly = _usd(found.group(1)), _usd(found.group(2))
+    if monthly <= 0 or total % monthly:
+        return None
+    alerts = re.search(r"[Aa]lertas? al ([0-9]+)\s*%(?:\s*y\s*(?:al\s*)?([0-9]+)\s*%)?", budget)
+    return {
+        "monthly_usd": str(monthly),
+        "months": int(total / monthly),
+        "alert_thresholds_percent": [int(v) for v in alerts.groups() if v] if alerts else [],
+        "source": found.group(0),
+    }
+
+
 class OpeningConversation:
     """Collect the explicit direction decision and confirm GitHub writes."""
 
@@ -351,10 +384,13 @@ class OpeningConversation:
     def _approved_cloud_budget(self, case_id):
         status = self.store.get(f"status:{case_id}") or {}
         artifact = self.store.get(f"artifact:{case_id}:{status.get('revision')}") or {}
-        return (artifact.get("package") or {}).get("cloud_budget")
+        package = artifact.get("package") or {}
+        return package.get("cloud_budget") or cloud_budget_from_text(
+            package.get("budget")
+        )
 
     @staticmethod
-    def _cloud_budget(monthly, months, thresholds=(75, 90), source=""):
+    def _cloud_budget(monthly, months, thresholds=(), source=""):
         monthly = Decimal(str(monthly)).quantize(Decimal("0.01"))
         return {
             "budget_total": str(monthly * months),
@@ -373,7 +409,7 @@ class OpeningConversation:
             return self._cloud_budget(
                 approved["monthly_usd"],
                 int(approved["months"]),
-                approved.get("alert_thresholds_percent") or (75, 90),
+                approved.get("alert_thresholds_percent") or (),
                 approved.get("source", ""),
             )
         error = None
