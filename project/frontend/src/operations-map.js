@@ -186,6 +186,8 @@ const nodes = AGENTS.map((agent, index) => {
 });
 
 function inspect(index) {
+  // Lets the chat switch to that agent's history (read-only) or back to the live view.
+  document.dispatchEvent(new CustomEvent("agent-select", {detail: {index, current}}));
   if (selected !== index) setWalkthrough(false);
   selected = index;
   const agent = AGENTS[index];

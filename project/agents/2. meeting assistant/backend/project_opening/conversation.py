@@ -207,9 +207,12 @@ class OpeningConversation:
                 "status": "step_pending",
                 **self._recovery(snapshot),
             }
+        summary = (snapshot.values.get("plan") or {}).get("summary")
         return {
             "session_id": session_id,
             "status": snapshot.values.get("status", "completed"),
+            # The confirmed plan stays visible after the opening, for its history.
+            **({"summary": summary} if summary else {}),
             **snapshot.values.get("result", {}),
         }
 

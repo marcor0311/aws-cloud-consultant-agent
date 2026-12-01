@@ -559,6 +559,7 @@ dd { margin: 0; }
 .working { display: grid; justify-items: center; gap: .6rem; padding: 2.5rem 1rem; text-align: center; }
 .working strong { font-size: 1.1rem; font-weight: 600; }
 .working p { color: var(--subtle); font-size: .9rem; max-width: 32rem; }
+.working .working-timer { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text, inherit); }
 .working-spinner { width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 3px solid #d2d2d7; border-top-color: var(--accent); animation: node-spin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .working-spinner { animation: none; } }
 .budget-row { display: flex; align-items: center; gap: .5rem; justify-content: center; }
@@ -603,3 +604,36 @@ dd { margin: 0; }
 .workspace[data-agent="6"] #rehearsal-report-decision { background: none; text-align: center; }
 .workspace[data-agent="6"] #rehearsal-presentation .budget-row input[type="text"],
 .workspace[data-agent="6"] #rehearsal-presentation-audience { width: 12rem; }
+
+/* Frozen view of a delivered stage, opened from the map. */
+.history-banner { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  margin-bottom: 1rem; padding: .7rem 1.1rem; background: #fff8e6; box-shadow: 0 0 0 1px #f5d48a inset; }
+.history-banner p { margin: 0; }
+.workspace.frozen form, .workspace.frozen .actions, .workspace.frozen #rehearsal-approve,
+.workspace.frozen #rehearsal-opening-actions, .workspace.frozen [id$="-retry"] { display: none !important; }
+
+/* Deterministic GitHub step left pending: one big, obvious action. */
+.handoff-button { display: block; margin: 1rem auto 0; padding: .9rem 2rem; font-size: 1.05rem;
+  font-weight: 600; color: #fff; background: #1f883d; border: 0; border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(31, 136, 61, .3); cursor: pointer; }
+.handoff-button:hover { background: #1a7f37; }
+
+/* Project closed: a calm, centered confirmation with the report one click away. */
+.closed-card { display: grid; justify-items: center; gap: .5rem; max-width: 34rem; margin: 2rem auto;
+  padding: 2rem 2.2rem; text-align: center; background: #f3faf5; border-radius: 22px;
+  box-shadow: 0 0 0 1px #c9e7d2 inset; animation: closed-in .5s ease-out both; }
+.closed-card strong { font-size: 1.35rem; color: #14532d; }
+.closed-card p { margin: 0; color: #3f5f4a; line-height: 1.5; }
+.closed-check { display: grid; place-items: center; width: 3.4rem; height: 3.4rem; border-radius: 50%;
+  background: #1f883d; box-shadow: 0 8px 22px rgba(31, 136, 61, .28); }
+.closed-check svg { width: 1.8rem; fill: none; stroke: #fff; stroke-width: 2.6;
+  stroke-linecap: round; stroke-linejoin: round; }
+@keyframes closed-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* GitHub links (issues, PRs): a quiet pill instead of a raw underlined link. */
+.issue-link { display: inline-flex; align-items: center; gap: .4rem; margin-top: .6rem;
+  padding: .45rem .95rem; border-radius: 999px; background: #24292f; color: #fff !important;
+  font-size: .88rem; font-weight: 600; text-decoration: none; transition: background .15s; }
+.issue-link:hover { background: #32383f; }
+.issue-link svg { width: 1rem; height: 1rem; fill: currentColor; }
+#rehearsal-opening-result-detail { display: grid; justify-items: center; gap: .2rem; }

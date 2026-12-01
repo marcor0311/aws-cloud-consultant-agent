@@ -64,6 +64,7 @@ def create_service(
         architect_id="codex-cloud-architect",
         github_required=True,
         require_baseline_topology=True,
+        require_priceable_designs=True,
     )
     return service, resources
 
@@ -72,7 +73,8 @@ def create_server(service):
     server = MCPServer(
         "Cloud Architecture Agent",
         instructions=(
-            "Consulta primero consultar_catalogo_baselines. Construye la propuesta "
+            "Usa el contexto del catálogo que entregue el backend o, si no existe, "
+            "consulta primero consultar_catalogo_baselines. Construye la propuesta "
             "solo con módulos y perfiles del catálogo que respalden cada recurso. "
             "Respeta sus límites y registra los requisitos sin cobertura en open_questions. "
             "Nunca inventes aprobación, precios, commits o recursos. "
@@ -115,6 +117,36 @@ def create_server(service):
     def validar_evidencias_proyecto(expediente_id: str) -> dict:
         """Lee y verifica las evidencias desde el merge commit; no usa el árbol mutable."""
         return call(service.validate_project_evidence, expediente_id)
+
+    @server.tool()
+    def entregar_a_finops(
+        expediente_id: str, repositorio: str, issue: int, asignado: str = ""
+    ) -> dict:
+        """Integra la arquitectura aprobada en main por PR, cierra el issue de
+        arquitectura y crea el issue de FinOps. Es reanudable e idempotente."""
+        return call(
+            service.deliver_to_finops, expediente_id, repositorio, issue, asignado
+        )
+
+    @server.tool()
+    def observar_issue_finops(expediente_id: str) -> dict:
+        """Snapshot exacto del issue de FinOps en GitHub para validar_issue_finops."""
+        return call(service.finops_issue_snapshot, expediente_id)
+
+    @server.tool()
+    def consultar_entrega_finops(expediente_id: str) -> dict:
+        """Estado del handoff de GitHub hacia FinOps de la revisión actual."""
+        return call(service.finops_github_handoff, expediente_id)
+
+    @server.tool()
+    def completar_consumo_arquitectura(expediente_id: str) -> dict:
+        """Completa el consumo faltante de una revisión aprobada y la entrega a FinOps."""
+        return call(service.complete_blocked_for_finops, expediente_id)
+
+    @server.tool()
+    def reabrir_arquitectura_bloqueada(expediente_id: str) -> dict:
+        """Devuelve a corrección una revisión aprobada que FinOps no puede costear."""
+        return call(service.reopen_blocked_for_finops, expediente_id)
 
     @server.tool()
     def publicar_arquitectura_local(expediente_id: str) -> dict:

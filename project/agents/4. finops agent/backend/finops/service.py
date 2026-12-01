@@ -555,6 +555,159 @@ class FinOpsService:
             }
         return self.decide(case_id, revision, decision)
 
+    def engineering_github_handoff(self, case_id, revision):
+        return self.store.get(f"finops-engineering-github:{case_id}:{revision}") or {}
+
+    def deliver_to_engineering(
+        self, case_id, revision, repository, finops_issue, assignee=""
+    ):
+        """Stage 4 → 5 on GitHub (issues.md): costs PR into main, close the FinOps
+        issue and open the engineering issue. Resumable and idempotent."""
+        from app.integrations.github_handoff import deliver_stage
+
+        decision = self.current_decision(case_id, revision) or {}
+        if decision.get("decision") != "approved":
+            raise ValueError("FinOps todavía no aprobó la estimación.")
+        key = f"finops-engineering-github:{case_id}:{revision}"
+        record = self.store.get(key) or {}
+        if record.get("status") == "delivered":
+            self._engineering_contract(
+                case_id, revision, repository, finops_issue, record
+            )
+            return record
+        documents = self.documents(case_id, revision)
+        folder = f"docs/04-finops/v{revision:03d}"
+        record = deliver_stage(
+            repository=repository,
+            branch=f"finops/v{revision:03d}",
+            folder=folder,
+            documents=documents,
+            commit_message=f"docs(finops): costos de la arquitectura v{revision:03d}",
+            pr_title=f"FinOps: costos de la arquitectura v{revision:03d}",
+            pr_body=f"Estimación aprobada por FinOps.\n\nCloses #{finops_issue}",
+            close_issue=finops_issue,
+            close_comment="Costos aprobados e integrados en main con {pr}.",
+            next_title=f"[Ingeniería] Implementación Terraform de la arquitectura v{revision:03d}",
+            next_body=(
+                "## Entrega de FinOps\n\n"
+                "- PR de costos: {pr}\n- Commit en main: `{commit}`\n"
+                f"- Costos y Excel: `{folder}/`\n"
+                f"- Arquitectura: `docs/03-architecture/versions/v{revision:03d}/`\n"
+                f"- Issue de FinOps cerrado: #{finops_issue}\n\n"
+                "## Tarea\n\nImplementar la arquitectura aprobada como Terraform (IaC) "
+                "con los módulos de línea base y abrir el PR para revisión del arquitecto.\n"
+            ),
+            assignee=assignee,
+            record=record,
+        )
+        self.store.put(key, "finops_engineering_github", record)
+        self._engineering_contract(case_id, revision, repository, finops_issue, record)
+        return record
+
+    def _engineering_contract(
+        self, case_id, revision, repository, finops_issue, record
+    ):
+        """The stage 4 → 5 contract Engineering receives, from the GitHub handoff."""
+        contract_key = f"finops-engineering-handoff:{case_id}:{revision}"
+        if self.store.get(contract_key):
+            return
+        import hashlib
+        from datetime import UTC, datetime
+
+        artifact = self.store.get(f"architecture-artifact:{case_id}:{revision}") or {}
+        estimate = self.catalog_estimate(case_id, revision)
+        files = self.documents(case_id, revision)
+        forecast = files.get("cost-estimate.xlsx", b"")
+        base = f"https://github.com/{repository}"
+        decision = estimate.get("decision") or {}
+        contract = FinOpsEngineeringHandoff(
+            case_id=case_id,
+            project_id=artifact["package"]["project_id"],
+            architecture_revision=revision,
+            architecture_sha256=artifact["artifact_sha256"],
+            finops_issue_url=f"{base}/issues/{finops_issue}",
+            engineering_issue_url=record["next_issue"]["url"],
+            finops_pull_request_url=record["pull_request"]["url"],
+            finops_merge_commit_sha=record["pull_request"]["merge_commit"],
+            estimate_urls=[
+                f"{base}/blob/main/docs/04-finops/v{revision:03d}/cost-estimate.md"
+            ],
+            forecast_path=f"docs/04-finops/versions/v{revision:03d}/forecast.xlsx",
+            forecast_sha256=hashlib.sha256(forecast).hexdigest(),
+            manifest_path=f"docs/04-finops/versions/v{revision:03d}/manifest.json",
+            budget_result=estimate["analysis"]["budget_result"]
+            if estimate["analysis"]["budget_result"] != "unknown"
+            else "within_budget",
+            decision_id=f"catalog:{case_id}:{revision}",
+            authorization_id=f"analyst:{decision.get('analyst', 'finops')}",
+            created_at=datetime.now(UTC),
+        ).model_dump(mode="json")
+        self.store.put(contract_key, "finops_engineering_handoff", contract)
+        try:
+            self.store.create_handoff(
+                f"{case_id}:stage-4:stage-5:v{revision}",
+                case_id,
+                "finops-agent",
+                "engineering-agent",
+                "stage-4",
+                "stage-5",
+                revision=revision,
+                artifact_sha256=artifact["artifact_sha256"],
+            )
+        except Exception:
+            pass
+
+    def catalog_estimate(self, case_id, revision):
+        return self.store.get(f"finops-catalog-estimate:{case_id}:{revision}") or {}
+
+    def estimate_with_catalog_rates(self, case_id, revision, package):
+        """Price the approved architecture with the catalog's AWS public rates."""
+        from app.finops.baseline_estimate import estimate
+
+        key = f"finops-catalog-estimate:{case_id}:{revision}"
+        current = self.store.get(key)
+        if current:
+            return current
+        session = self.store.start_work(case_id, "stage-4", "finops-agent", "agent")
+        record = {
+            "case_id": case_id,
+            "revision": revision,
+            "analysis": estimate(package),
+            "decision": None,
+        }
+        self.store.stop_work(session, "finops-agent")
+        self.store.put(key, "finops_catalog_estimate", record)
+        self.store.event(
+            f"finops-catalog-estimate:{case_id}:{revision}",
+            case_id,
+            "finops.estimate_generated",
+            {"revision": revision, "subtotal": record["analysis"]["monthly_subtotal"]},
+        )
+        return record
+
+    def decide_catalog_estimate(self, case_id, revision, approve, analyst):
+        key = f"finops-catalog-estimate:{case_id}:{revision}"
+        record = self.store.get(key)
+        if not record:
+            raise ValueError("No hay una estimación de FinOps para esa revisión.")
+        if record.get("decision"):
+            return record
+        if approve and record["analysis"]["budget_result"] == "over_budget":
+            raise ValueError(
+                "La estimación excede el presupuesto: solo puede devolverse."
+            )
+        record["decision"] = {
+            "decision": "approved" if approve else "changes_requested",
+            "analyst": analyst,
+            "decided_at": self.store.clock(),
+            "case_id": case_id,
+            "architecture_revision": revision,
+        }
+        self.store.put(key, "finops_catalog_estimate", record)
+        if approve:
+            self.store.complete_phase(case_id, "stage-4")
+        return record
+
     def current_decision(self, case_id, revision):
         reference = (
             self.store.get(self._analysis_pointer(case_id, revision)) or {}
@@ -566,10 +719,16 @@ class FinOpsService:
             and item["architecture_revision"] == revision
             and item["evaluation_reference"] == reference
         ]
-        return max(decisions, key=lambda item: item["decided_at"], default=None)
+        latest = max(decisions, key=lambda item: item["decided_at"], default=None)
+        return latest or self.catalog_estimate(case_id, revision).get("decision")
 
     def documents(self, case_id, revision):
         """Every deliverable of a revision as {published name: bytes}."""
+        catalog = self.catalog_estimate(case_id, revision)
+        if catalog:
+            from app.finops.baseline_estimate import documents
+
+            return documents(catalog["analysis"], revision)
         files = {}
         plan = self.store.get(f"finops-calculator-plan-v2:{case_id}:{revision}")
         if plan:

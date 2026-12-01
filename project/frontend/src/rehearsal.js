@@ -278,7 +278,8 @@ function showOpening(state) {
     ? "Infraestructura con Terraform" : fin
     ? "Estimación de costos AWS" : arch
     ? "Diseño de arquitectura AWS" : step ? "Reunión de junta directiva" : "Chat del expediente";
-  renderArchitecture(arch);
+  // Each stage shows only its own deliverables: later agents hide Architecture's.
+  renderArchitecture(fin || eng || rep ? null : arch);
   renderFinOps(fin);
   renderEngineering(eng);
   renderReport(rep);
@@ -295,8 +296,12 @@ function showOpening(state) {
     : fin ? !fin.decision && fin.status
     : arch ? !arch.decision && arch.status : step === "pending" ? state.reply : "";
   byId("working").hidden = !working;
+  // Same elapsed-time counter for Architecture and Engineering while they run.
+  architectureStartedAt = !rep && !eng && !fin && arch?.running ? arch.started_at
+    : !rep && eng?.running ? eng.started_at : null;
+  tickWorkingTimer();
   byId("working-spinner").hidden = rep ? !rep.running : eng ? !eng.running : fin ? !fin.running : arch ? !arch.running : step !== "pending";
-  byId("arch-retry").hidden = Boolean(fin || eng || rep) || !arch?.can_retry;
+  byId("arch-handoff").hidden = Boolean(fin || eng || rep) || !arch?.handoff_pending;
   byId("finops-retry").hidden = !fin?.can_retry;
   byId("engineering-retry").hidden = !eng?.can_retry;
   byId("report-retry").hidden = !rep?.can_retry;
@@ -315,6 +320,7 @@ function showOpening(state) {
         : fin.decided === "approved" ? "Estimación aprobada" : "Estimación de costos";
     } else if (arch) {
       title = arch.running ? "El agente 3 está diseñando la arquitectura"
+        : arch.blocked_for_finops ? "Diseño aprobado, bloqueado para FinOps"
         : arch.failed ? "Falló el diseño de arquitectura" : "Diseño de arquitectura";
     }
     byId("working-title").textContent = title;
@@ -360,7 +366,9 @@ function showOpening(state) {
     detail.textContent = state.reply;
     const issue = state.architecture_issue;
     if (step === "done" && issue?.url) {
-      const link = element("a", `Ver issue #${issue.number} en GitHub`, "issue-link");
+      const link = element("a", "", "issue-link");
+      link.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0z"/></svg>';
+      link.append(` Ver issue #${issue.number} en GitHub`);
       link.href = issue.url;
       link.target = "_blank";
       link.rel = "noopener";
@@ -408,6 +416,19 @@ function renderDeliverables(work, endpoint, prefix) {
     return item;
   }));
 }
+
+// Elapsed time of the running architecture generation, in minutes and seconds.
+let architectureStartedAt = null;
+function tickWorkingTimer() {
+  const timer = byId("working-timer");
+  timer.hidden = !architectureStartedAt;
+  if (!architectureStartedAt) return;
+  const elapsed = Math.max(0, Math.floor(Date.now() / 1000 - architectureStartedAt));
+  const minutes = String(Math.floor(elapsed / 60)).padStart(2, "0");
+  const seconds = String(elapsed % 60).padStart(2, "0");
+  timer.textContent = `Tiempo transcurrido: ${minutes}:${seconds}`;
+}
+setInterval(tickWorkingTimer, 1000);
 
 // Agent 3 works on its own: the deliverables on the right, only the decision on the left.
 function renderArchitecture(arch) {
@@ -593,9 +614,17 @@ function renderReport(rep) {
     if (!date.value) date.value = new Date().toISOString().slice(0, 10);
   }
   if (rep.closed) {
-    const {date, audience} = rep.closed;
-    byId("closed-detail").textContent = [date && `Presentado el ${date}`, audience && `a ${audience}`]
-      .filter(Boolean).join(" ") + ".";
+    const {date, audience, summary} = rep.closed;
+    byId("closed-detail").textContent = summary
+      || [date && `Presentado el ${date}`, audience && `a ${audience}`].filter(Boolean).join(" ");
+    const pdf = (rep.document_names || []).find((name) => name.endsWith(".pdf"));
+    const open = byId("closed-report");
+    open.hidden = !pdf;
+    open.onclick = () => {
+      const root = `/rehearsal/report/${encodeURIComponent(rep.case_id)}/revisions/${rep.revision}`;
+      const docs = [{name: pdf, url: `${root}/documents/${encodeURIComponent(pdf)}`}];
+      openPreview(pdf, docs);
+    };
   }
   if (!rep.decision) return;
   const note = byId("report-note");
@@ -656,7 +685,7 @@ function showStatus(state, animate = false) {
     if (state.reply) append(agentName(state), state.reply);
   }
   currentState = state;
-  renderMap(state, {animate});
+  if (!frozenStage) renderMap(state, {animate});
   const switcher = Boolean(state.projects);
   byId("case").textContent = !switcher && state.case_id ? `Expediente ${state.case_id.slice(0, 8)}` : "";
   byId("case").title = state.case_id || "";
@@ -735,6 +764,8 @@ function showStatus(state, animate = false) {
   }
   const plan = state.confirmation;
   byId("confirmation").hidden = !plan;
+  document.getElementById("confirmation-title").textContent =
+    state.opening_step === "done" ? "Apertura confirmada" : "Apertura por confirmar";
   if (plan && state.opening_step) {
     renderOpeningPlan(plan);
   } else if (plan) {
@@ -806,6 +837,11 @@ async function refreshLive() {
     const response = await fetch("/rehearsal/state", {cache: "no-store"});
     if (!response.ok || waiting) return;
     const state = await response.json();
+    if (frozenStage) {
+      liveState = state;
+      renderMap(state);
+      return;
+    }
     if (!waiting && JSON.stringify(state) !== JSON.stringify(currentState)) showStatus(state, true);
   } catch {
     byId("live-status").textContent = "Conexión interrumpida. Volviendo a consultar el expediente…";
@@ -977,14 +1013,14 @@ byId("engineering-retry").addEventListener("click", () => {
     meetingAction(`engineering/${encodeURIComponent(currentState.case_id)}/retry`);
   }
 });
+byId("arch-handoff").addEventListener("click", () => {
+  if (currentState?.architecture?.handoff_pending) {
+    meetingAction(`architecture/${encodeURIComponent(currentState.case_id)}/handoff`);
+  }
+});
 byId("finops-retry").addEventListener("click", () => {
   if (currentState?.finops?.can_retry) {
     meetingAction(`finops/${encodeURIComponent(currentState.case_id)}/retry`);
-  }
-});
-byId("arch-retry").addEventListener("click", () => {
-  if (currentState?.architecture?.can_retry) {
-    meetingAction(`architecture/${encodeURIComponent(currentState.case_id)}/retry`);
   }
 });
 
@@ -1521,3 +1557,80 @@ function renderInsumos(state) {
     list.append(item);
   }
 }
+
+// History: a delivered agent on the map reopens its real view, frozen.
+const historyBanner = document.getElementById("history-view");
+const AGENT_TITLES = ["Agente 1: Engagement", "Agente 2: Apertura", "Agente 3: Arquitectura",
+  "Agente 4: FinOps", "Agente 5: Ingeniería", "Agente 6: Informe ejecutivo"];
+let liveState = null;
+let frozenStage = null;
+
+// The live state with every later stage removed: the view as that agent left it.
+function stageView(live, stage) {
+  const view = structuredClone(live);
+  if (stage < 6) view.report = null;
+  if (stage < 5) view.engineering = null;
+  if (stage < 4) view.finops = null;
+  if (stage < 3) {
+    const opening = live.archive?.["2"] || {};
+    Object.assign(view, {architecture: null, board: opening.board || null,
+      confirmation: opening.confirmation || null, history: opening.history || view.history});
+  }
+  if (stage < 2) {
+    const prep = live.archive?.["1"] || {};
+    Object.assign(view, {opening_step: null, outcome: null, board: null, confirmation: null,
+      architecture_issue: null, stage: "completed", status: "ready_for_stage_2", preparation: null,
+      history: prep.history || [], documents: prep.documents || [], progress: null});
+  }
+  return view;
+}
+
+function paint(state) {
+  // Same agent before and after, so showStatus keeps the chat we rebuild here.
+  currentState = state;
+  chat.replaceChildren();
+  lastReply = "";
+  attachmentsKey = progressKey = insumosKey = "";
+  delete byId("votes").dataset.key;
+  for (const {author, text} of state.history || []) append(author, text);
+  showStatus(state);
+}
+
+function openStage(stage) {
+  if (!liveState) liveState = currentState;
+  if (!liveState) return;
+  frozenStage = stage;
+  panel.classList.add("frozen");
+  document.getElementById("history-title").textContent = `Histórico: ${AGENT_TITLES[stage - 1]}`;
+  historyBanner.hidden = false;
+  paint(stageView(liveState, stage));
+  renderMap(liveState);
+}
+
+function closeStage() {
+  if (!frozenStage) return;
+  frozenStage = null;
+  panel.classList.remove("frozen");
+  historyBanner.hidden = true;
+  const live = liveState;
+  liveState = null;
+  paint(live);
+}
+
+document.addEventListener("agent-select", ({detail: {index, current}}) => {
+  if (index < current) openStage(index + 1);
+  else closeStage();
+});
+document.getElementById("history-close").addEventListener("click", closeStage);
+// Frozen views are read-only: only viewing and downloading files still work.
+panel.addEventListener("click", (event) => {
+  if (!frozenStage) return;
+  const control = event.target.closest("button, input, select, textarea");
+  if (control && !control.matches(".insumo-view, .attachment-action, .ghost-button")) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
+panel.addEventListener("submit", (event) => {
+  if (frozenStage) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);

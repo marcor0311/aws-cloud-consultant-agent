@@ -7,7 +7,8 @@ with larger artwork and 5 px internal padding.
 
 Sources:
 
-- LangGraph, MCP, LiveKit, OpenAI, Claude, Claude Code, GitHub Copilot, Codex, Gemma and AssemblyAI:
+- LangGraph, MCP, LiveKit, OpenAI, Claude, Claude Code, GitHub Copilot, Codex, Gemma,
+  Qwen, Ollama and AssemblyAI:
   [Lobe Icons](https://github.com/lobehub/lobe-icons), MIT license.
 - Pydantic:
   [Simple Icons](https://github.com/simple-icons/simple-icons), CC0.

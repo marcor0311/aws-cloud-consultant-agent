@@ -11,11 +11,71 @@ from app.architecture.models import BaselineSelection
 from app.architecture.topology import TERRAFORM_RESOURCE_TYPES, ArchitectureTopology
 
 RESOURCE_DECLARATION = r'^[[:space:]]*resource[[:space:]]+"aws_[a-z0-9_]+"'
+RATES_FILE = re.compile(r"rates\.([a-z]{2}(?:-[a-z]+)+-[0-9])\.json$")
+REGION_CODE = re.compile(
+    r"\b[a-z]{2}-(?:gov-)?(?:north|south|east|west|central|northeast|southeast|northwest|southwest)-[0-9]\b"
+)
+# Names the agent writes in diagram titles instead of the region code.
+REGION_NAMES = {
+    "us-east-1": ("virginia",),
+    "us-east-2": ("ohio",),
+    "us-west-1": ("california",),
+    "us-west-2": ("oregón", "oregon"),
+    "ca-central-1": ("canadá", "canada"),
+    "sa-east-1": ("são paulo", "sao paulo"),
+    "eu-west-1": ("irlanda", "ireland"),
+    "eu-central-1": ("fráncfort", "frankfurt"),
+    "mx-central-1": ("méxico", "mexico"),
+}
 
 
 class BaselineCatalog:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
+
+    def supported_regions(self) -> list[str]:
+        """Regions the baseline catalog is validated and priced for (its rate files)."""
+        found = {
+            match.group(1)
+            for path in (self.root / "examples").rglob("*rates.*.json")
+            if (match := RATES_FILE.search(path.name))
+        }
+        return sorted(found) or ["us-east-1"]
+
+    def validate_regions(self, package) -> None:
+        """Every region named in the design must be one the baselines support."""
+        allowed = set(self.supported_regions())
+        if package.region not in allowed:
+            raise ValueError(
+                f"La región {package.region} no está validada en la línea base. "
+                f"Usa solo: {', '.join(sorted(allowed))}."
+            )
+        # Requirements, ADRs, risks and questions may cite the client's request.
+        text = package.model_dump_json(
+            include={
+                "resources",
+                "baselines",
+                "topology",
+                "economic_contract",
+                "security_controls",
+                "diagram_mermaid",
+                "cost_assumptions",
+            }
+        ).lower()
+        foreign = {code for code in REGION_CODE.findall(text) if code not in allowed}
+        foreign |= {
+            code
+            for code, names in REGION_NAMES.items()
+            if code not in allowed
+            and any(re.search(rf"\b{name}\b", text) for name in names)
+        }
+        if foreign:
+            raise ValueError(
+                "La arquitectura menciona regiones sin línea base ("
+                + ", ".join(sorted(foreign))
+                + f"). Diseña solo en {', '.join(sorted(allowed))}; registra la necesidad "
+                "de otra región en open_questions y riesgos sin nombrarla en la topología."
+            )
 
     def modules(self, *, include_resource_types: bool = False) -> list[dict]:
         aws = self.root / "aws"

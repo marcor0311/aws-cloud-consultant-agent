@@ -272,6 +272,11 @@ def dashboard(flow):
             check_origin(request)
             return guarded(flow.retry_architecture, case_id)
 
+        @app.post("/rehearsal/architecture/{case_id}/handoff")
+        def architecture_handoff(case_id: str, request: Request):
+            check_origin(request)
+            return guarded(flow.architecture_handoff, case_id)
+
         @app.post("/rehearsal/architecture/decision")
         def architecture_decision(message: Vote, request: Request, response: Response):
             response.headers["Cache-Control"] = "no-store"
@@ -420,6 +425,13 @@ def dashboard(flow):
                 content_disposition_type="attachment" if download else "inline",
                 headers={"Cache-Control": "no-store"},
             )
+
+    @app.middleware("http")
+    async def revalidate_static(request, call_next):
+        # The demo page is edited live: always revalidate JS, CSS and HTML.
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     app.mount("/", StaticFiles(directory=PROJECT_DIR / "frontend", html=True))
     return app

@@ -175,6 +175,11 @@ class LiveDashboardFlow(DashboardFlow):
             )
         except Exception as error:
             self.engineering_error = f"Ingeniería no está configurada: {error}"
+        from app.delivery.fast_engineering import FastEngineering
+
+        self.fast_engineering = FastEngineering(
+            self.store, PROJECT_DIR / "data" / "engineering-workspaces"
+        )
         self.closure = None
         try:
             from app.bootstrap import create_report_runtime
@@ -733,7 +738,7 @@ class LiveDashboardFlow(DashboardFlow):
             opening = self._direction_view(case_id)
             stage, reply = opening.pop("stage"), opening.pop("reply")
             process = {**process, "stage": opening.pop("process_stage")}
-        return {
+        snapshot = {
             "mode": "live",
             "schedule_model": self.interpret_schedule.model,
             "demo_client": self.demo_client,
@@ -792,12 +797,18 @@ class LiveDashboardFlow(DashboardFlow):
             ),
             "has_transcript": bool(case_id and self.store.get(f"transcript:{case_id}")),
             **opening,
-            **(self._meeting_room(state) if opening else {}),
         }
+        if opening:
+            snapshot.update(self._meeting_room(state, snapshot["documents"]))
+            snapshot["archive"]["2"].update(snapshot.pop("opening_archive", None) or {})
+        return snapshot
 
     @staticmethod
-    def _meeting_room(state):
-        """Agent 2 runs the board meeting: Agent 1's files and chat stay behind."""
+    def _meeting_room(state, documents=()):
+        """Agent 2 runs the board meeting: Agent 1's files and chat stay behind.
+
+        They are kept read-only in "archive" so the map can show past stages.
+        """
         history = state.get("history", [])
         last = max(
             (
@@ -807,26 +818,59 @@ class LiveDashboardFlow(DashboardFlow):
             ),
             default=-1,
         )
+        archive = {
+            "1": {"history": history[: last + 1], "documents": list(documents)},
+            "2": {"history": history[last + 1 :], "documents": []},
+        }
         return {
             "documents": [],
             "package": None,
             "preparation": None,
             "has_transcript": False,
             "history": history[last + 1 :],
+            "archive": archive,
         }
 
     def trace(self, title, status, detail=""):
         if self.activity:
             self.activity(title, status, detail)
 
+    READ_ONLY_TOOLS = ("consultar_", "obtener_", "observar_")
+
+    def _work_phase(self, client, tool):
+        """Stage whose process time an agent operation counts toward, if any."""
+        if tool.startswith(self.READ_ONLY_TOOLS):
+            return None
+        phases = {
+            id(getattr(self, "opening", None)): ("stage-2", "opening-agent"),
+            id(getattr(self, "architecture", None)): ("stage-3", "architecture-agent"),
+            id(getattr(self, "finops", None)): ("stage-4", "finops-agent"),
+        }
+        return phases.get(id(client))
+
     def call(self, client, tool, **arguments):
         title = f"MCP: {tool}"
         self.trace(title, "running", "Herramientas de agenda")
+        # Process time: only the time an agent operation actually runs.
+        phase = self._work_phase(client, tool)
+        case_id = arguments.get("expediente_id") or (phase and self._case_id())
+        session = None
+        if phase and case_id:
+            try:
+                session = self.store.start_work(case_id, phase[0], phase[1], "agent")
+            except Exception:
+                session = None
         try:
             result = super().call(client, tool, **arguments)
         except Exception:
             self.trace(title, "failed", "La herramienta no completó la operación.")
             raise
+        finally:
+            if session:
+                try:
+                    self.store.stop_work(session, phase[1])
+                except Exception:
+                    pass
         if result.get("estado") == "calendario_requiere_autorizacion":
             self.trace(title, "failed", "Google Calendar requiere autorización.")
         else:
@@ -904,7 +948,14 @@ class LiveDashboardFlow(DashboardFlow):
         result = self.call(
             self.opening, "consultar_sesion_apertura", sesion_id=d["session"]
         )
-        return {**view, **self._agent_view(case_id, result)}
+        agent = self._agent_view(case_id, result)
+        if agent.get("outcome") == "delivered":
+            # Keep the votes and the opening card so the map can replay stage 2.
+            agent["opening_archive"] = {
+                "board": self._board(d),
+                "confirmation": self._with_architect_name(result.get("summary")),
+            }
+        return {**view, **agent}
 
     def _reopen_with_agent(self, case_id, legacy):
         started = self.call(self.opening, "iniciar_apertura_guiada")
@@ -1021,9 +1072,19 @@ class LiveDashboardFlow(DashboardFlow):
             )["state"]
         except Exception:
             design = {}
-        documents = design.get("documents") or {}
+        if design.get("status") == "blocked_for_finops_inputs":
+            # Approved but missing usage: Agent 3 fills it in place, no new design.
+            design = self.call(
+                self.architecture,
+                "completar_consumo_arquitectura",
+                expediente_id=case_id,
+            )["state"]
         running = (run or {}).get("status") == "running"
         failed = (run or {}).get("status") == "failed"
+        # Una revisión rechazada o en regeneración no se muestra: cada entregable
+        # aparece como generando o pendiente hasta que llegue la revisión nueva.
+        superseded = running or design.get("status") == "changes_requested"
+        documents = {} if superseded else design.get("documents") or {}
         document_names = sorted(documents)
         if (
             "architecture.aws-dac.yaml" in documents
@@ -1061,6 +1122,24 @@ class LiveDashboardFlow(DashboardFlow):
             )
         elif status == "awaiting_review":
             detail = "Diseño listo para la decisión del arquitecto."
+        elif status == "ready_for_finops":
+            handoff = getattr(self, "finops_handoff", None) or {}
+            if handoff.get("status") == "delivered":
+                detail = (
+                    "Entregado a FinOps: PR "
+                    f"{handoff['pull_request']['url']} integrado en main, issue de "
+                    f"arquitectura cerrado e issue {handoff['finops_issue']['url']} creado."
+                )
+            elif handoff.get("error"):
+                detail = f"No se pudo entregar a FinOps en GitHub: {handoff['error']}"
+            else:
+                detail = "Integrando el diseño en main y creando el issue de FinOps…"
+        elif status == "blocked_for_finops_inputs":
+            missing = len((design.get("handoff") or {}).get("blocking_reasons") or [])
+            detail = (
+                "Diseño aprobado, pero FinOps no puede costearlo: faltan "
+                f"{missing} cantidades o procedencias de consumo."
+            )
         elif failed:
             detail = self.architect.failure_message(run)
         else:
@@ -1070,9 +1149,16 @@ class LiveDashboardFlow(DashboardFlow):
                 "issue": issue,
                 "status": detail,
                 "running": running,
-                "failed": failed and status != "awaiting_review",
+                "started_at": (run or {}).get("started_at") if running else None,
+                "failed": (failed and status != "awaiting_review")
+                or status == "blocked_for_finops_inputs",
+                "blocked_for_finops": status == "blocked_for_finops_inputs",
+                "handoff_pending": status == "ready_for_finops"
+                and bool((getattr(self, "finops_handoff", None) or {}).get("pending")),
                 "can_retry": bool(
-                    failed and issue and status in (None, "changes_requested")
+                    issue
+                    and not running
+                    and (failed and status in (None, "changes_requested"))
                 ),
                 "case_id": case_id,
                 "revision": design.get("revision"),
@@ -1090,6 +1176,434 @@ class LiveDashboardFlow(DashboardFlow):
             "reply": "",
         }
 
+    def _finops_handoff(self, case_id, record):
+        """Agent 3 hands off on GitHub (PR into main, issues) before FinOps starts."""
+        try:
+            done = self.call(
+                self.architecture, "consultar_entrega_finops", expediente_id=case_id
+            )
+            if done.get("status") != "delivered":
+                done = self.call(
+                    self.architecture,
+                    "entregar_a_finops",
+                    expediente_id=case_id,
+                    repositorio=record["repository"]["full_name"],
+                    issue=record["issue"]["number"],
+                    asignado=os.getenv("FINOPS_GITHUB_LOGIN")
+                    or record.get("architect")
+                    or (record.get("issue") or {}).get("assignee")
+                    or "",
+                )
+            # FinOps (Codex) starts only when it can really receive the handoff:
+            # receiving it and validating the issue are deterministic, done here.
+            revision = self.call(
+                self.architecture, "consultar_arquitectura", expediente_id=case_id
+            )["state"]["revision"]
+            handoff = self.call(
+                self.architecture,
+                "obtener_handoff_finops",
+                expediente_id=case_id,
+                revision=revision,
+            )
+            done_intakes = self.__dict__.setdefault("finops_intakes", set())
+            if self._finops_with_codex() and (case_id, revision) not in done_intakes:
+                try:
+                    self.call(
+                        self.finops,
+                        "recibir_handoff_arquitectura",
+                        expediente_id=case_id,
+                        handoff=handoff,
+                    )
+                except Exception as error:
+                    if "ya" not in str(error).lower():
+                        raise
+                snapshot = self.call(
+                    self.architecture, "observar_issue_finops", expediente_id=case_id
+                )
+                self.call(
+                    self.finops,
+                    "validar_issue_finops",
+                    expediente_id=case_id,
+                    revision=revision,
+                    issue=snapshot,
+                )
+                done_intakes.add((case_id, revision))
+            self.finops_handoff = done
+            return done.get("status") == "delivered"
+        except Exception as error:
+            self.finops_handoff = {"error": str(error), "pending": True}
+            return False
+
+    def architecture_handoff(self, case_id):
+        """Button: run the deterministic GitHub handoff to FinOps again."""
+        if case_id != self._case_id():
+            raise ValueError("El expediente activo cambió. Actualiza el dashboard.")
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        self.call(
+            self.architecture,
+            "entregar_a_finops",
+            expediente_id=case_id,
+            repositorio=record["repository"]["full_name"],
+            issue=record["issue"]["number"],
+            asignado=os.getenv("FINOPS_GITHUB_LOGIN")
+            or (record.get("issue") or {}).get("assignee")
+            or "",
+        )
+        return self.snapshot()
+
+    def _engineering_handoff(self, case_id, record, revision):
+        """Agent 4 hands off on GitHub (costs PR, issues) before engineering starts."""
+        try:
+            done = self.call(
+                self.finops,
+                "consultar_entrega_ingenieria",
+                expediente_id=case_id,
+                revision=revision,
+            )
+            if done.get("status") == "delivered":
+                return done
+            finops_issue = (
+                (getattr(self, "finops_handoff", None) or {}).get("finops_issue") or {}
+            ).get("number")
+            if not finops_issue:
+                return {"error": "Falta el issue de FinOps creado por Arquitectura."}
+            return self.call(
+                self.finops,
+                "entregar_a_ingenieria",
+                expediente_id=case_id,
+                revision=revision,
+                repositorio=record["repository"]["full_name"],
+                issue_finops=finops_issue,
+                asignado=os.getenv("ENGINEERING_GITHUB_LOGIN")
+                or (record.get("issue") or {}).get("assignee")
+                or "",
+            )
+        except Exception as error:
+            return {"error": f"No se pudo entregar a Ingeniería en GitHub: {error}"}
+
+    @staticmethod
+    def _finops_with_codex():
+        return os.getenv("FINOPS_ESTIMATOR", "catalog") == "codex"
+
+    def _finops_catalog_view(self, case_id, record, revision):
+        """Agent 4 prices the design with the catalog's AWS public rates."""
+        handoff = self.call(
+            self.architecture,
+            "obtener_handoff_finops",
+            expediente_id=case_id,
+            revision=revision,
+        )
+        estimate = self.call(
+            self.finops,
+            "estimar_costos_catalogo",
+            expediente_id=case_id,
+            revision=revision,
+            arquitectura=handoff["architecture"],
+        )
+        analysis, decided = estimate["analysis"], estimate.get("decision")
+        names = sorted(self.finops_costs.documents(case_id, revision))
+        groups = [
+            {
+                "id": "estimate",
+                "title": "Estimación de costos",
+                "files": ["cost-estimate.md"],
+            },
+            {
+                "id": "lines",
+                "title": "Detalle por recurso",
+                "files": ["cost-lines.csv", "cost-analysis.json"],
+            },
+            {
+                "id": "excel",
+                "title": "Excel de costos",
+                "files": ["cost-estimate.xlsx"],
+            },
+        ]
+        result = analysis["budget_result"]
+        if decided:
+            detail = (
+                "Estimación aprobada por FinOps."
+                if decided["decision"] == "approved"
+                else "FinOps devolvió la estimación a Arquitectura."
+            )
+        else:
+            detail = (
+                f"Estimado mensual USD {analysis['monthly_subtotal']} con tarifas "
+                f"públicas de AWS ({analysis['region']}). Lista para la decisión de FinOps."
+            )
+        return {
+            "finops": {
+                "status": detail,
+                "running": False,
+                "failed": False,
+                "can_retry": False,
+                "case_id": case_id,
+                "revision": revision,
+                "document_names": names,
+                "deliverables": self._deliverables(groups, names, False),
+                "budget": {
+                    "currency": analysis["currency"],
+                    "monthly": analysis["monthly_subtotal"],
+                    "monthly_budget": analysis["monthly_budget"],
+                    "result": result,
+                    "status": "ready_for_decision",
+                    "coverage": analysis["coverage_percent"],
+                    "pending": analysis["pending_resources"],
+                },
+                "decision": None
+                if decided
+                else {
+                    "revision": revision,
+                    "analyst": self._finops_analyst(record),
+                    "can_approve": result in ("within_budget", "near_limit"),
+                },
+                "decided": decided and decided["decision"],
+            }
+        }
+
+    @staticmethod
+    def _engineering_fast():
+        return os.getenv("ENGINEERING_MODE", "fast") == "fast"
+
+    def _fast_stages(self, case_id, record, revision, view):
+        """Agent 5 writes the IaC in one Codex task; Agent 6 returns the PDF."""
+        run = self.fast_engineering.status(case_id, revision)
+        if not run:
+            package = self.store.get(f"architecture-artifact:{case_id}:{revision}")[
+                "package"
+            ]
+            run = self.fast_engineering.start(
+                case_id, revision, record["repository"]["full_name"], package
+            )
+        files = sorted((run.get("files") or {}).keys())
+        checks = run.get("checks") or {}
+        validate = (checks.get("validate") or {}).get("status")
+        decided = (run.get("decision") or {}).get("decision")
+        if run["status"] == "running":
+            detail = (
+                f"Codex ({run['model']}, {run['effort']}) está escribiendo el Terraform "
+                "con los módulos de línea base."
+            )
+        elif run["status"] == "failed":
+            detail = f"Falló la implementación: {run.get('error')}"
+        elif decided == "approved":
+            pr = run["github"]["pull_request"]
+            detail = f"Terraform aprobado e integrado en main con {pr['url']}."
+        else:
+            detail = (
+                f"Terraform listo: {len(files)} archivos, terraform validate "
+                f"{'correcto' if validate == 'passed' else 'con errores'}."
+            )
+        groups = [
+            {
+                "id": "code",
+                "title": "Código Terraform",
+                "files": ["infra/*.tf", "infra/*.tfvars"],
+            },
+            {"id": "docs", "title": "Documentación", "files": ["infra/*.md"]},
+        ]
+        pr = (run.get("github") or {}).get("pull_request")
+        view["engineering"] = {
+            "status": detail,
+            "running": run["status"] == "running",
+            "started_at": run.get("started_at") if run["status"] == "running" else None,
+            "failed": run["status"] == "failed",
+            "can_retry": run["status"] == "failed",
+            "case_id": case_id,
+            "revision": revision,
+            "document_names": files,
+            "deliverables": self._deliverables(
+                groups, files, run["status"] == "running"
+            ),
+            "checks": {
+                "local": None,
+                "pr": {"state": "merged", "url": pr["url"], "number": pr["number"]}
+                if pr
+                else None,
+            },
+            "decision": {
+                "revision": revision,
+                "architect": (record.get("issue") or {}).get("assignee")
+                or "arquitecto",
+                "can_approve": validate == "passed",
+            }
+            if run["status"] == "done" and not decided
+            else None,
+            "decided": decided,
+        }
+        view["process_stage"] = 5
+        if decided == "approved":
+            view["report"] = self._fast_report(case_id, record, revision, run)
+            view["process_stage"] = 6
+            report_closed = self.store.get(f"report-closed:{case_id}") or {}
+            if (report_closed.get("github") or {}).get("status") == "delivered":
+                view["process_status"] = "completed"
+        return view
+
+    def _closing_summary(self, case_id, revision):
+        from app.delivery.executive_pdf import duration
+        from app.delivery.metrics import case_metrics
+
+        measured = case_metrics(self.store.metrics(case_id), self.store.clock())
+        lead = sum(
+            item["lead_time_seconds"] or 0
+            for item in measured["phases"]
+            if item["phase"] != "report"
+        )
+        estimate = self.call(
+            self.finops,
+            "consultar_estimacion_catalogo",
+            expediente_id=case_id,
+            revision=revision,
+        )["analysis"]
+        return (
+            f"Arquitectura, costos (USD {estimate['monthly_subtotal']}/mes) e "
+            f"infraestructura como código entregados en {duration(lead)} de lead time."
+        )
+
+    def _fast_report(self, case_id, record, revision, run):
+        key = f"report-fast:{case_id}:{revision}"
+        if not self.store.get(key):
+            from app.delivery.executive_pdf import render
+
+            package = self.store.get(f"architecture-artifact:{case_id}:{revision}")[
+                "package"
+            ]
+            estimate = self.call(
+                self.finops,
+                "consultar_estimacion_catalogo",
+                expediente_id=case_id,
+                revision=revision,
+            )["analysis"]
+            arch = self.call(
+                self.architecture, "consultar_entrega_finops", expediente_id=case_id
+            )
+            eng = self.call(
+                self.finops,
+                "consultar_entrega_ingenieria",
+                expediente_id=case_id,
+                revision=revision,
+            )
+            project = self._current_project() or {}
+            from app.delivery.metrics import case_metrics
+
+            self.store.phase(case_id, "stage-6", os.getenv("WORKFLOW_MANAGER_ID", ""))
+            session = self.store.start_work(case_id, "stage-6", "report-agent", "agent")
+            labels = {
+                "discovery": "Agente 1: Preparación",
+                "prioritization": "Agente 2: Apertura",
+                "architecture": "Agente 3: Arquitectura",
+                "finops": "Agente 4: FinOps",
+                "engineering": "Agente 5: Ingeniería",
+            }
+            measured = case_metrics(self.store.metrics(case_id), self.store.clock())
+            modes = {
+                "discovery": "Agente con humanos: cliente y Engagement Manager",
+                "prioritization": "Agente con aprobación de la junta directiva",
+                "architecture": "Agente autónomo con aprobación del arquitecto",
+                "finops": "Agente autónomo con aprobación de FinOps",
+                "engineering": "Agente autónomo con aprobación del arquitecto",
+            }
+            timings = [
+                {
+                    "mode": modes[item["phase"]],
+                    "label": labels[item["phase"]],
+                    "lead": item["lead_time_seconds"],
+                    "process": item["process_time_seconds"],
+                }
+                for item in measured["phases"]
+                if item["phase"] in labels
+            ]
+            pdf = render(
+                {
+                    "project": project.get("name") or package["project_id"],
+                    "company": project.get("company") or "",
+                    "region": package["region"],
+                    "monthly_cost": estimate["monthly_subtotal"],
+                    "monthly_budget": estimate["monthly_budget"],
+                    "budget_result": estimate["budget_result"],
+                    "stages": [
+                        (
+                            "1. Agenda y preparación",
+                            "Insumos aprobados",
+                            "docs/01-discovery/",
+                        ),
+                        (
+                            "2. Apertura",
+                            "Aprobado por la junta",
+                            record["issue"]["url"],
+                        ),
+                        (
+                            "3. Arquitectura",
+                            f"Revisión {revision} aprobada",
+                            arch["pull_request"]["url"],
+                        ),
+                        (
+                            "4. FinOps",
+                            f"USD {estimate['monthly_subtotal']}/mes",
+                            eng["pull_request"]["url"],
+                        ),
+                        (
+                            "5. Ingeniería",
+                            "Terraform integrado",
+                            run["github"]["pull_request"]["url"],
+                        ),
+                    ],
+                    "resources": [
+                        f"{item['resource_id']}: {item['aws_service']}"
+                        for item in package["resources"]
+                    ],
+                    "pending": [
+                        f"Sin tarifa en el catálogo: {item}"
+                        for item in estimate["pending_resources"]
+                    ],
+                    "timings": timings,
+                }
+            )
+            self.store.stop_work(session, "report-agent")
+            import base64
+
+            self.store.put(
+                key,
+                "report_fast",
+                {"case_id": case_id, "pdf": base64.b64encode(pdf).decode()},
+            )
+        # Closed only once the approved PDF is in the repository's main branch.
+        closed = (
+            (self.store.get(f"report-closed:{case_id}") or {}).get("github") or {}
+        ).get("status") == "delivered"
+        return {
+            "status": "Proyecto cerrado e issue del informe cerrado en GitHub."
+            if closed
+            else "Informe ejecutivo listo en PDF. Apruébalo para cerrar el proyecto.",
+            "case_id": case_id,
+            "revision": 1,
+            "running": False,
+            "failed": False,
+            "closed": {"summary": self._closing_summary(case_id, revision)}
+            if closed
+            else None,
+            "document_names": ["informe-ejecutivo.pdf"],
+            "deliverables": self._deliverables(
+                [
+                    {
+                        "id": "pdf",
+                        "title": "Informe ejecutivo",
+                        "files": ["informe-ejecutivo.pdf"],
+                    }
+                ],
+                ["informe-ejecutivo.pdf"],
+                False,
+            ),
+            "decision": None
+            if closed
+            else {
+                "revision": 1,
+                "manager": os.getenv("WORKFLOW_MANAGER_ID") or "engagement-manager",
+                "can_approve": True,
+            },
+        }
+
     def _finops_view(self, case_id, record):
         """Once Architecture approves, Agent 4 estimates on its own; FinOps decides."""
         try:
@@ -1101,6 +1615,14 @@ class LiveDashboardFlow(DashboardFlow):
         run = self.finops_agent.status(case_id)
         if design.get("status") != "ready_for_finops" and not run:
             return {}
+        if design.get("status") == "ready_for_finops" and not self._finops_handoff(
+            case_id, record
+        ):
+            return {}
+        if not self._finops_with_codex():
+            if design.get("status") != "ready_for_finops":
+                return {}
+            return self._finops_catalog_view(case_id, record, design["revision"])
         revision = design["revision"]
         if not run or (run["revision"] != revision and run["status"] != "running"):
             run = self.finops_agent.start(
@@ -1194,12 +1716,31 @@ class LiveDashboardFlow(DashboardFlow):
     def _later_stages(self, case_id, record):
         view = self._finops_view(case_id, record)
         finops = view.get("finops")
+        if finops:
+            view["process_stage"] = 4
         if not finops or finops.get("decided") != "approved":
             return view
+        handoff = self._engineering_handoff(case_id, record, finops["revision"])
+        if handoff.get("status") == "delivered":
+            finops["status"] = (
+                f"Entregado a Ingeniería: PR {handoff['pull_request']['url']} integrado "
+                f"en main, issue de FinOps cerrado e issue {handoff['next_issue']['url']} "
+                "creado."
+            )
+        else:
+            finops["status"] = handoff.get("error") or "Integrando costos en main…"
+            return view
+        if self._engineering_fast():
+            self.engineering_issue = handoff["next_issue"]["number"]
+            return self._fast_stages(case_id, record, finops["revision"], view)
         engineering = self._engineering_view(case_id, record, finops["revision"])
         view.update(engineering)
+        if engineering.get("engineering"):
+            view["process_stage"] = 5
         if (engineering.get("engineering") or {}).get("decided") == "approved":
             view.update(self._report_view(case_id))
+            if view.get("report"):
+                view["process_stage"] = 6
         return view
 
     @staticmethod
@@ -1322,6 +1863,21 @@ class LiveDashboardFlow(DashboardFlow):
 
     def engineering_decision(self, approve):
         snapshot = self.snapshot()
+        if self._engineering_fast():
+            engineering = snapshot.get("engineering") or {}
+            if not engineering.get("decision"):
+                raise ValueError(
+                    "La entrega técnica todavía no está lista para decidir."
+                )
+            self.fast_engineering.decide(
+                snapshot["case_id"],
+                engineering["revision"],
+                approve,
+                engineering["decision"]["architect"],
+                self.engineering_issue,
+                os.getenv("ENGINEERING_GITHUB_LOGIN") or "",
+            )
+            return self.snapshot()
         engineering = snapshot.get("engineering") or {}
         if not engineering.get("decision"):
             raise ValueError("La entrega técnica todavía no está lista para decidir.")
@@ -1335,6 +1891,12 @@ class LiveDashboardFlow(DashboardFlow):
         return self.snapshot()
 
     def engineering_documents(self, case_id, revision):
+        if self._engineering_fast():
+            run = self.fast_engineering.status(case_id, revision) or {}
+            return {
+                name: content.encode()
+                for name, content in (run.get("files") or {}).items()
+            }
         if case_id != self._case_id() or not self.engineering:
             return {}
         intake = self.engineering.case_intake(case_id)
@@ -1408,8 +1970,68 @@ class LiveDashboardFlow(DashboardFlow):
         return case_id, intake["intake_id"]
 
     def report_decision(self, approve):
+        if self._engineering_fast():
+            return self._close_project(approve)
         case_id, intake_id = self._report_intake()
         self.closure.decide(case_id, intake_id, approve)
+        return self.snapshot()
+
+    def _close_project(self, approve):
+        """Approving the report publishes the PDF to main by PR, closes its issue
+        and closes the project. Deterministic and resumable."""
+        import base64
+
+        from app.integrations.github_handoff import deliver_stage
+
+        case_id = self._case_id()
+        if not approve:
+            raise ValueError(
+                "Indica los ajustes del informe en el issue antes de cerrarlo."
+            )
+        key = f"report-closed:{case_id}"
+        closed = self.store.get(key) or {}
+        if closed.get("github", {}).get("status") == "delivered":
+            return self.snapshot()
+        record = self.call(self.opening, "consultar_apertura", expediente_id=case_id)
+        runs = [
+            item
+            for item in self.store.list("engineering_fast")
+            if item.get("case_id") == case_id and item.get("github")
+        ]
+        issue = runs[-1]["github"]["next_issue"] if runs else None
+        saved = [
+            item
+            for item in self.store.list("report_fast")
+            if item.get("case_id") == case_id and item.get("pdf")
+        ]
+        if not saved:
+            raise ValueError("El informe ejecutivo todavía no está generado.")
+        github = deliver_stage(
+            repository=record["repository"]["full_name"],
+            branch="report/informe-ejecutivo",
+            folder="docs/06-executive",
+            documents={"informe-ejecutivo.pdf": base64.b64decode(saved[-1]["pdf"])},
+            commit_message="docs(informe): informe ejecutivo aprobado",
+            pr_title="Informe ejecutivo del proyecto",
+            pr_body="Informe ejecutivo aprobado por el Engagement Manager."
+            + (f"\n\nCloses #{issue['number']}" if issue else ""),
+            close_issue=issue["number"] if issue else None,
+            close_comment="Informe ejecutivo aprobado e integrado con {pr}. Proyecto cerrado.",
+            next_title=None,
+            next_body="",
+            record=closed.get("github"),
+        )
+        self.store.complete_phase(case_id, "stage-6")
+        self.store.put(
+            key,
+            "report_closed",
+            {
+                "case_id": case_id,
+                "issue": issue,
+                "github": github,
+                "closed_at": closed.get("closed_at") or self.store.clock(),
+            },
+        )
         return self.snapshot()
 
     def report_presentation(self, day, audience):
@@ -1427,6 +2049,19 @@ class LiveDashboardFlow(DashboardFlow):
     def report_documents(self, case_id, revision):
         if case_id != self._case_id():
             return {}
+        if self._engineering_fast():
+            import base64
+
+            saved = (
+                [item for item in self.store.list("report_fast") if item.get("pdf")]
+                if hasattr(self.store, "list")
+                else []
+            )
+            return (
+                {"informe-ejecutivo.pdf": base64.b64decode(saved[-1]["pdf"])}
+                if saved
+                else {}
+            )
         try:
             return self.closure.documents(*self._report_intake())
         except (ValueError, LookupError):
@@ -1463,6 +2098,16 @@ class LiveDashboardFlow(DashboardFlow):
         decision = (snapshot.get("finops") or {}).get("decision")
         if not decision:
             raise ValueError("La estimación todavía no está lista para decidir.")
+        if not self._finops_with_codex():
+            self.call(
+                self.finops,
+                "decidir_estimacion_catalogo",
+                expediente_id=snapshot["case_id"],
+                revision=decision["revision"],
+                aprobar=approve,
+                analista=decision["analyst"],
+            )
+            return self.snapshot()
         self.call(
             self.finops,
             "registrar_decision_analista",
@@ -1499,7 +2144,8 @@ class LiveDashboardFlow(DashboardFlow):
                 "El expediente no tiene una generación fallida que se pueda reintentar."
             )
         run = self.architect.status(case_id) or {}
-        self._start_architecture(case_id, feedback=run.get("feedback") or "")
+        feedback = run.get("feedback") or ""
+        self._start_architecture(case_id, feedback=feedback)
         return self.snapshot()
 
     def architecture_decision(self, approve):
@@ -1507,15 +2153,38 @@ class LiveDashboardFlow(DashboardFlow):
         decision = (snapshot.get("architecture") or {}).get("decision")
         if not decision:
             raise ValueError("El diseño todavía no está listo para decidir.")
-        self.call(
-            self.architecture,
-            "revisar_arquitectura",
-            expediente_id=snapshot["case_id"],
-            revision=decision["revision"],
-            artifact_sha256=decision["artifact_sha256"],
-            decision="approve" if approve else "revise",
-            comentarios="" if approve else ARCHITECT_CORRECTION,
-        )
+        case_id = snapshot["case_id"]
+        verdict = "approve" if approve else "revise"
+        feedback = "" if approve else ARCHITECT_CORRECTION
+        context = self.store.get(f"architecture-project-context:{case_id}") or {}
+        if context.get("contract_version") == "1.3":
+            # Entrega 1.3: el agente exige un recibo tipado de la decisión humana.
+            self.call(
+                self.architecture,
+                "registrar_decision_arquitecto",
+                expediente_id=case_id,
+                recibo={
+                    "case_id": case_id,
+                    "revision": decision["revision"],
+                    "artifact_sha256": decision["artifact_sha256"],
+                    "decision": verdict,
+                    "feedback": feedback,
+                    "architect": decision["architect"],
+                    "decided_at": datetime.now(timezone.utc).isoformat(),
+                    "confirmation_source": "dashboard",
+                    "confirmation_reference": f"dashboard:/rehearsal/architecture/decision:{uuid4()}",
+                },
+            )
+        else:
+            self.call(
+                self.architecture,
+                "revisar_arquitectura",
+                expediente_id=case_id,
+                revision=decision["revision"],
+                artifact_sha256=decision["artifact_sha256"],
+                decision=verdict,
+                comentarios=feedback,
+            )
         if not approve:
             self._start_architecture(snapshot["case_id"], feedback=ARCHITECT_CORRECTION)
         return self.snapshot()

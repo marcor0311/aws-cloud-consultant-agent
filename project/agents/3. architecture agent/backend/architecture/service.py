@@ -4,12 +4,15 @@ import base64
 import hashlib
 import json
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from pathlib import Path
 from threading import RLock
 
 from app.architecture.corrections import FinOpsCorrectionRequest
 from app.architecture.diagram_layout import arrange_saved_awsdac
 from app.architecture.diagram_renderer import ROUTING_VERSION, AwsDacRenderer
+from app.architecture.economics import fill_missing_usage
+from app.architecture.finops_handoff import handoff_to_finops
 from app.architecture.github_delivery import (
     GitHubApprovalReceipt,
     GitHubFinOpsIssueReceipt,
@@ -34,6 +37,7 @@ class ArchitectureService:
         diagram_renderer=None,
         github_required=False,
         require_baseline_topology=False,
+        require_priceable_designs=False,
     ):
         self.graph, self.catalog, self.store = graph, catalog, store
         self.process, self.architect_id = process, architect_id
@@ -41,6 +45,7 @@ class ArchitectureService:
         self.diagram_renderer = diagram_renderer or AwsDacRenderer()
         self.github_required = github_required
         self.require_baseline_topology = require_baseline_topology
+        self.require_priceable_designs = require_priceable_designs
         self.project_contexts = {}
         self.lock = RLock()
 
@@ -83,7 +88,7 @@ class ArchitectureService:
     def catalog_modules(self):
         return self.catalog.modules(include_resource_types=True)
 
-    def _validate_package_baselines(self, package):
+    def _validate_package_baselines(self, package, *, new_design=False):
         if self.require_baseline_topology and package.schema_version != "1.2":
             raise ValueError(
                 "La arquitectura operativa requiere el contrato 1.2 con topología."
@@ -97,6 +102,24 @@ class ArchitectureService:
                 + "."
             )
         self.catalog.validate(package.baselines, topology=package.topology)
+        if new_design:
+            # Only new designs: an already generated revision can still be decided.
+            self.catalog.validate_regions(package)
+            # The architect must never approve a design FinOps cannot price.
+            blocking = (
+                package.finops_blocking_reasons()
+                if self.require_priceable_designs
+                else []
+            )
+            if blocking:
+                raise ValueError(
+                    "FinOps no podría costear este diseño. Da una cantidad mensual y "
+                    "una procedencia a cada dimensión (usa source_type architecture "
+                    "con tu supuesto de dimensionamiento si no sale de los insumos). "
+                    "Pendientes: "
+                    + ", ".join(blocking[:20])
+                    + (f" y {len(blocking) - 20} más." if len(blocking) > 20 else ".")
+                )
 
     def _render_revision_diagram(self, case_id, revision, digest, source):
         if not source:
@@ -296,6 +319,158 @@ class ArchitectureService:
             if not previous:
                 self.store.put(record_key, "architecture_publication", result)
         return result
+
+    @staticmethod
+    def _observe_finops_issue(repository, number):
+        """Label the FinOps issue and read it back exactly as GitHub stores it."""
+        import subprocess
+
+        subprocess.run(
+            ["gh", "label", "create", "finops", "-R", repository, "--color", "1f883d"],
+            capture_output=True,
+            check=False,
+        )
+        subprocess.run(
+            [
+                "gh",
+                "issue",
+                "edit",
+                str(number),
+                "-R",
+                repository,
+                "--add-label",
+                "finops",
+            ],
+            capture_output=True,
+            check=True,
+        )
+        issue = json.loads(
+            subprocess.run(
+                [
+                    "gh",
+                    "issue",
+                    "view",
+                    str(number),
+                    "-R",
+                    repository,
+                    "--json",
+                    "title,body,labels,assignees,url",
+                ],
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout
+        )
+        return {
+            "title": issue["title"],
+            "body": issue["body"],
+            "body_sha256": hashlib.sha256(issue["body"].encode()).hexdigest(),
+            "labels": [item["name"] for item in issue["labels"]],
+            "assignees": [item["login"] for item in issue["assignees"]],
+            "url": issue["url"],
+        }
+
+    def finops_issue_snapshot(self, case_id):
+        """The exact FinOps issue snapshot FinOps validates, observed from GitHub."""
+        from datetime import UTC, datetime
+
+        state = self.get(case_id)["state"]
+        revision = state["revision"]
+        record = self.finops_github_handoff(case_id)
+        approval = self.store.get(f"architecture-github-approval:{case_id}:{revision}")
+        if record.get("status") != "delivered" or not approval:
+            raise ValueError("Primero se entrega la arquitectura a FinOps en GitHub.")
+        repository_url = approval["pull_request_url"].rsplit("/pull/", 1)[0]
+        repository = repository_url.removeprefix("https://github.com/")
+        issue = self._observe_finops_issue(repository, record["finops_issue"]["number"])
+        return {
+            "repository_url": repository_url,
+            "issue_url": f"{repository_url}/issues/{record['finops_issue']['number']}",
+            "issue_number": record["finops_issue"]["number"],
+            "title": issue["title"],
+            "body": issue["body"],
+            "body_sha256": issue["body_sha256"],
+            "labels": issue["labels"],
+            "assignees": issue["assignees"],
+            "observed_at": datetime.now(UTC).isoformat(),
+            "architecture_revision": revision,
+            "architecture_sha256": state["artifact_sha256"],
+            "architecture_issue_url": state["package"]["source_issue"],
+            "architecture_pull_request_url": approval["pull_request_url"],
+            "architecture_merge_commit_sha": approval["merge_commit_sha"],
+        }
+
+    def finops_github_handoff(self, case_id):
+        state = self.get(case_id)["state"]
+        key = f"architecture-finops-github:{case_id}:{state['revision']}"
+        return (self.store.get(key) if self.store else None) or {}
+
+    def deliver_to_finops(self, case_id, repository, issue_number, assignee=""):
+        """Stage 3 → 4 on GitHub: PR into main, close the architecture issue and
+        open the FinOps issue. Each finished step is kept, so a retry resumes."""
+        state = self.get(case_id)["state"]
+        if state.get("status") != "ready_for_finops":
+            raise ValueError("Solo se entrega a FinOps una revisión aprobada.")
+        key = f"architecture-finops-github:{case_id}:{state['revision']}"
+        record = (self.store.get(key) if self.store else None) or {}
+        if record.get("status") != "delivered":
+            record = handoff_to_finops(
+                state=state,
+                documents=self._publication_documents(state),
+                repository=repository,
+                issue_number=issue_number,
+                assignee=assignee,
+                record=record,
+            )
+        if self.store:
+            self.store.put(key, "architecture_finops_github", record)
+            revision = state["revision"]
+            pr = record["pull_request"]
+            issue = record["finops_issue"]
+            observed = self._observe_finops_issue(repository, issue["number"])
+            # Same records the Codex/GitHub MCP path leaves, so FinOps can receive it.
+            for record_key, kind, payload in (
+                (
+                    f"architecture-github-approval:{case_id}:{revision}",
+                    "architecture_github_approval",
+                    {
+                        "pull_request_url": pr["url"],
+                        "pull_request_number": pr["number"],
+                        "merge_commit_sha": pr["merge_commit"],
+                        "source_issue_url": record["architecture_issue_closed"],
+                        "reviewer": assignee,
+                        "integration": "deterministic",
+                    },
+                ),
+                (
+                    f"architecture-finops-issue:{case_id}:{revision}",
+                    "architecture_finops_issue",
+                    {
+                        "issue_url": issue["url"],
+                        "issue_number": issue["number"],
+                        "body_sha256": observed["body_sha256"],
+                        "assignees": observed["assignees"],
+                    },
+                ),
+            ):
+                self.store.put(record_key, kind, payload)
+            repository_url = f"https://github.com/{repository}"
+            self.store.put(
+                f"architecture-finops-issue-draft:{case_id}:{revision}",
+                "architecture_finops_issue_draft",
+                {
+                    "contract_version": "1.0",
+                    "plan_sha256": "0" * 64,
+                    "repository_url": repository_url,
+                    "title": observed["title"],
+                    "body": observed["body"],
+                    "body_sha256": observed["body_sha256"],
+                    "labels": ["finops"],
+                    "assignees": observed["assignees"],
+                },
+            )
+            self._sync(case_id)
+        return record
 
     def history(self, case_id):
         state = self.get(case_id)["state"]
@@ -720,6 +895,7 @@ class ArchitectureService:
         return handoff
 
     def start(self, case_id, input_id, package):
+        package = self._priceable(package)
         validated = ArchitecturePackage.model_validate(package)
         payload = validated.model_dump(mode="json")
         fingerprint = self.digest(payload)
@@ -768,7 +944,7 @@ class ArchitectureService:
                     raise ValueError(
                         "El proceso no está esperando el diseño de arquitectura."
                     )
-            self._validate_package_baselines(validated)
+            self._validate_package_baselines(validated, new_design=True)
             if validated.topology:
                 self._render_revision_diagram(
                     case_id, 1, fingerprint, validated.topology.awsdac_yaml()
@@ -796,6 +972,7 @@ class ArchitectureService:
             return self.get(case_id)
 
     def replace(self, case_id, revision, package):
+        package = self._priceable(package)
         validated = ArchitecturePackage.model_validate(package)
         payload = validated.model_dump(mode="json")
         with (
@@ -810,7 +987,7 @@ class ArchitectureService:
                 or state["revision"] != revision
             ):
                 raise ValueError("La revisión no está esperando correcciones.")
-            self._validate_package_baselines(validated)
+            self._validate_package_baselines(validated, new_design=True)
             new_revision = revision + 1
             digest = self.digest(payload)
             documents = validated.artifacts()
@@ -836,6 +1013,121 @@ class ArchitectureService:
             self.graph.continue_run(self.thread_id(case_id))
             self._sync(case_id)
             return self.get(case_id)
+
+    def _priceable(self, package):
+        """Demo shortcut: unknown usage gets a small documented quantity, so an
+        approved design never ends up blocked for FinOps."""
+        if not self.require_priceable_designs or not isinstance(package, dict):
+            return package
+        package = deepcopy(package)
+        fill_missing_usage(package)
+        return package
+
+    def complete_blocked_for_finops(self, case_id):
+        """Fill the missing usage of an approved, blocked revision in place and hand it
+        to FinOps, without generating the design again."""
+        with (
+            self.lock,
+            self.store.lock(f"architecture:{case_id}") if self.store else nullcontext(),
+            self._agent_work(case_id, "complete-blocked-for-finops"),
+        ):
+            state = self.get(case_id)["state"]
+            if state.get("status") != "blocked_for_finops_inputs":
+                raise ValueError("El diseño no está bloqueado para FinOps.")
+            payload = deepcopy(state["package"])
+            filled = fill_missing_usage(payload)
+            validated = ArchitecturePackage.model_validate(payload)
+            payload = validated.model_dump(mode="json")
+            digest = self.digest(payload)
+            documents = validated.artifacts()
+            self._render_revision_diagram(
+                case_id,
+                state["revision"],
+                digest,
+                documents.get("architecture.aws-dac.yaml"),
+            )
+            previous = next(
+                (
+                    item
+                    for item in state.get("approval_history", [])
+                    if item["revision"] == state["revision"]
+                    and item["decision"] == "approve"
+                ),
+                {},
+            )
+            approval = {
+                **previous,
+                "artifact_sha256": digest,
+                "feedback": f"Consumo completado con {filled} supuestos mínimos.",
+            }
+            self.graph.update(
+                self.thread_id(case_id),
+                {
+                    "package": payload,
+                    "documents": documents,
+                    "artifact_sha256": digest,
+                    "status": "approved",
+                    "decision": "approve",
+                    "feedback": "",
+                    "approval_history": [
+                        *state.get("approval_history", []),
+                        approval,
+                    ],
+                },
+                after_step="architect_review",
+            )
+            self.graph.continue_run(self.thread_id(case_id))
+            if self.store:
+                # The completed usage amends this revision: keep its stored copy in step.
+                self.store.put(
+                    f"architecture-artifact:{case_id}:{state['revision']}",
+                    "architecture_artifact",
+                    {
+                        "case_id": case_id,
+                        "revision": state["revision"],
+                        "artifact_sha256": digest,
+                        "package": payload,
+                        "documents": documents,
+                    },
+                )
+                handoff = (self.get(case_id)["state"].get("handoff")) or {}
+                if handoff:
+                    self.store.put(
+                        f"architecture-handoff:{case_id}:{state['revision']}",
+                        "architecture_handoff",
+                        handoff,
+                    )
+            self._sync(case_id)
+            return {**self.get(case_id), "completed_dimensions": filled}
+
+    def reopen_blocked_for_finops(self, case_id):
+        """An approved design FinOps cannot price goes back to Agent 3 for a new revision."""
+        with (
+            self.lock,
+            self.store.lock(f"architecture:{case_id}") if self.store else nullcontext(),
+            self._agent_work(case_id, "reopen-blocked-for-finops"),
+        ):
+            state = self.get(case_id)["state"]
+            if state.get("status") != "blocked_for_finops_inputs":
+                raise ValueError("El diseño no está bloqueado para FinOps.")
+            reasons = (state.get("handoff") or {}).get("blocking_reasons") or []
+            feedback = (
+                "FinOps no puede costear la revisión aprobada: faltan cantidades o "
+                "procedencias de consumo. Da a cada dimensión una cantidad mensual con su "
+                "procedencia; si no sale de los insumos, usa un supuesto de arquitectura "
+                "documentado. Pendientes: " + ", ".join(reasons[:40])
+            )
+            self.graph.update(
+                self.thread_id(case_id),
+                {
+                    "status": "changes_requested",
+                    "decision": "revise",
+                    "feedback": feedback,
+                },
+                after_step="architect_review",
+            )
+            self._sync(case_id)
+            return {**self.get(case_id), "feedback": feedback}
 
     def request_finops_correction(self, case_id, request):
         correction = FinOpsCorrectionRequest.model_validate(request)
@@ -909,6 +1201,7 @@ class ArchitectureService:
             return {"duplicate": False, **self.get(case_id)}
 
     def revise_from_finops(self, case_id, request_id, package):
+        package = self._priceable(package)
         validated = ArchitecturePackage.model_validate(package)
         payload = validated.model_dump(mode="json")
         payload_hash = self.digest(payload)
@@ -938,7 +1231,7 @@ class ArchitectureService:
                 raise ValueError(
                     "La corrección debe modificar la revisión arquitectónica."
                 )
-            self._validate_package_baselines(validated)
+            self._validate_package_baselines(validated, new_design=True)
             source_revision = state["revision"]
             new_revision = source_revision + 1
             digest = payload_hash

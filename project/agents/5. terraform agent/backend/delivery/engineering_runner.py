@@ -33,6 +33,9 @@ tu trabajo. Los MCP no se llaman entre sí: transporta los payloads sin reinterp
 3. Implementa Terraform en una rama engineering/... reutilizando solo los módulos y
    perfiles baseline fijados en {baselines}. No agregues recursos fuera de la
    arquitectura aprobada.
+   Nunca conectes una cola del módulo baseline sqs con el perfil lambda
+   sqs-standard: esa composición está excluida del catálogo (AWS Emulator la
+   rechaza con la política TLS activa).
 4. Ejecuta el ciclo local con el emulador AWS (terraform fmt, validate, plan, apply,
    pruebas, trivy, políticas y destroy) usando `{python}`. Registra la corrida con
    registrar_evidencias_ingenieria, incluidas las comprobaciones no ejecutadas.
@@ -75,7 +78,7 @@ class CodexEngineer:
         self.engineering = engineering
         self.executable = os.getenv("ENGINEERING_CODEX_BIN") or "codex"
         self.model = os.getenv("ENGINEERING_CODEX_MODEL") or "gpt-6.2-sol"
-        self.effort = os.getenv("ENGINEERING_CODEX_EFFORT") or "low"
+        self.effort = os.getenv("ENGINEERING_CODEX_EFFORT") or "high"
 
     @staticmethod
     def _key(case_id):
@@ -146,6 +149,24 @@ class CodexEngineer:
                 {**run, "status": "changes_requested", "error": feedback},
             )
 
+    def _codex_home(self):
+        """Same spend governance as Agent 3: only the login and a minimal config,
+        no personal plugins, MCP servers or skills, no web search or sub-agents."""
+        home = self.workspace.parent / "codex-home-engineering"
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "config.toml").write_text(
+            "# Gobernanza de gasto del agente 5 (igual que el agente 3).\n"
+            'web_search = "disabled"\n\n[features]\nmulti_agent = false\n'
+            "js_repl = false\n"
+        )
+        auth = home / "auth.json"
+        personal = (
+            Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
+        )
+        if personal.is_file() and not auth.exists():
+            auth.symlink_to(personal)
+        return home
+
     def _run(self, run):
         case_id = run["case_id"]
         folder = self.workspace / case_id
@@ -183,6 +204,9 @@ class CodexEngineer:
                     f"mcp_servers.{name}.args={_toml(args)}",
                     "-c",
                     f"mcp_servers.{name}.env={_inline_table(env)}",
+                    # Only this project's own MCP servers run unattended in exec.
+                    "-c",
+                    f'mcp_servers.{name}.default_tools_approval_mode="approve"',
                 ]
             feedback = (
                 f"\nEl arquitecto pidió cambios a la entrega anterior: {run['feedback']}"
@@ -210,9 +234,13 @@ class CodexEngineer:
                         "multi_agent",
                         "--disable",
                         "multi_agent_v2",
+                        "-c",
+                        'web_search="disabled"',
                         *servers,
                         "-s",
-                        "workspace-write",
+                        # Set ENGINEERING_CODEX_SANDBOX=danger-full-access to allow the
+                        # Docker AWS emulator, git writes and gh network access.
+                        os.getenv("ENGINEERING_CODEX_SANDBOX") or "workspace-write",
                         "-C",
                         str(folder),
                         "--add-dir",
@@ -225,6 +253,7 @@ class CodexEngineer:
                     stdout=output,
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,
+                    env={**os.environ, "CODEX_HOME": str(self._codex_home())},
                 )
             status = "done" if result.returncode == 0 else "failed"
             error = (
