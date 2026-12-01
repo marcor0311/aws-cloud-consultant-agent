@@ -50,9 +50,6 @@ las API de Google Calendar y Gmail.
   <img src="docs/assets/technology-icons/ollama.svg" alt="Ollama" title="Ollama" width="56" height="56">
 </p>
 
-El dashboard de operación en vivo usa Qwen 3 (`qwen3:4b` por defecto) mediante
-Ollama para interpretar los horarios propuestos en el chat de agendamiento.
-
 **Voz y transcripción**
 
 <p>
